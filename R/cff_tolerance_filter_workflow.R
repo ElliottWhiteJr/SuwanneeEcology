@@ -63,7 +63,8 @@ out_dir  <- Sys.getenv("CFF_OUT", "cff_outputs")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
 seg_len_m        <- 30     # target segment length; Stage 7 re-runs at 20 and 50 m
-belt_width_m     <- 10     # belt transect width (5 m each side)
+## Belt width is per transect (see `transects` below): Turkey Island (Middle)
+## was sampled on the west side only, 5 m wide.
 crowd_radius_m   <- 5      # neighbourhood radius for the crowding covariate
 hydro_window_yr  <- 6      # equal-length windows before t1 and before t2
 include_multistem <- FALSE # main analysis follows the manuscript (excluded)
@@ -92,6 +93,7 @@ transects <- data.frame(
   transect = lev,
   rkm      = c(42, 20, 5),
   length_m = c(1009, 411, 145.5),
+  belt_width_m = c(10, 5, 10),   # Middle: 5 m, west side only
   t1_year  = c(1996, 1996, 1996),
   t2_year  = c(2019, 2017, 2017)
 )
@@ -169,7 +171,7 @@ simulate_cff <- function(transects, scenario = c("salinity", "succession")) {
   trees <- list()
   for (i in seq_len(nrow(transects))) {
     tr <- transects$transect[i]; L <- transects$length_m[i]; Tt <- transects$interval_yr[i]
-    area_ha <- L * 10 / 1e4
+    area_ha <- L * transects$belt_width_m[i] / 1e4
     n <- rpois(1, dens[tr] * area_ha)
     w <- as.vector(exp(S %*% b_comp[[tr]] + dom))
     spp <- sample(sp, n, TRUE, prob = w / sum(w)); idx <- match(spp, sp)
@@ -245,6 +247,13 @@ for (v in c("shade", "flood", "salinity")) {
   x <- dat$traits[[v]]; lo <- dat$traits[[paste0(v, "_min")]]; hi <- dat$traits[[paste0(v, "_max")]]
   stopifnot(all(x %in% 1:4), all(lo <= x), all(x <= hi), all(lo >= 1), all(hi <= 4))
 }
+stopifnot(all(dat$trees$side %in% c("E", "W", NA)),
+          all(dat$trees$transect %in% lev),
+          !anyDuplicated(dat$trees$tree_id))
+missing_sp <- setdiff(unique(dat$trees$species), dat$traits$species)
+if (length(missing_sp))
+  stop("Species in trees.csv without tolerance scores in traits.csv: ",
+       paste(missing_sp, collapse = ", "))
 stopifnot(!anyDuplicated(dat$traits$species),
           all(unique(dat$trees$species) %in% dat$traits$species),
           all(dat$trees$status %in% c("survivor", "dead", "recruit")),
@@ -257,7 +266,7 @@ stopifnot(!anyDuplicated(dat$traits$species),
 prep_trees <- function(trees, transects, seg_len, include_multistem = FALSE) {
   tr <- trees
   if (!include_multistem) tr <- tr[!tr$multistem, ]
-  tr <- left_join(tr, transects[, c("transect", "rkm", "length_m", "interval_yr")], by = "transect")
+  tr <- left_join(tr, transects[, c("transect", "rkm", "length_m", "belt_width_m", "interval_yr")], by = "transect")
   ## Equal-length segments that tile each transect exactly (no partial end
   ## segment). The Lower transect yields few segments at any length; report
   ## that imbalance rather than letting pooled statistics hide it.
@@ -265,7 +274,7 @@ prep_trees <- function(trees, transects, seg_len, include_multistem = FALSE) {
   eff_len <- tr$length_m / n_seg
   tr$seg  <- pmin(n_seg, floor(tr$dist_m / eff_len) + 1)
   tr$segment_id  <- paste(tr$transect, sprintf("%03d", tr$seg), sep = "_")
-  tr$seg_area_ha <- eff_len * belt_width_m / 1e4
+  tr$seg_area_ha <- eff_len * tr$belt_width_m / 1e4
   tr$ba1 <- ifelse(is.na(tr$dbh1), 0, pi * (tr$dbh1 / 200)^2)   # m^2
   tr$ba2 <- ifelse(is.na(tr$dbh2), 0, pi * (tr$dbh2 / 200)^2)
   tr$transect <- factor(tr$transect, levels = lev)
@@ -697,7 +706,9 @@ add_crowding <- function(tr, r) {
   ## post-logging stand development is not credited to the tolerance terms.
   ## Trees near transect ends have truncated neighbourhoods; if that matters,
   ## add distance-to-end as a covariate or drop trees within r of the ends.
-  tr$y <- ifelse(tr$side == "E", 2.5, -2.5)
+  ## Side is not recorded on every transect; where it is missing, trees are
+  ## placed on the centre line (along-line distance only).
+  tr$y <- ifelse(is.na(tr$side), 0, ifelse(tr$side == "E", 2.5, -2.5))
   tr$crowd_ba <- NA_real_
   for (t in lev) {
     i <- which(tr$transect == t & tr$status %in% c("survivor", "dead"))
@@ -1003,13 +1014,21 @@ print(iv_ratio_test, digits = 3, row.names = FALSE)
 sal_coast <- function(sl) sl$slope[sl$trait == "sal_c" & sl$term == "coast_minus_upstream"]
 
 ## 7a. Relocation failures: dead-by-absence treated as (i) excluded, (ii) alive.
-d_excl <- dm[!(dm$dead == 1 & dm$reloc_ambiguous), ]
-d_aliv <- dm; d_aliv$dead[d_aliv$dead == 1 & d_aliv$reloc_ambiguous] <- 0L
-sens_reloc <- data.frame(
-  scenario = c("main", "ambiguous excluded", "ambiguous alive"),
-  sal_coast_minus_upstream = c(sal_coast(mort_slopes),
-                               sal_coast(filter_slopes(fit_mort(d_excl))),
-                               sal_coast(filter_slopes(fit_mort(d_aliv)))))
+##     Needs reloc_ambiguous; if it was not recorded (all NA), only the main
+##     estimate is reported and the gap should be stated in the paper.
+if (all(is.na(dm$reloc_ambiguous))) {
+  cat("\n[Stage 7a] reloc_ambiguous not recorded; relocation sensitivity skipped.\n")
+  sens_reloc <- data.frame(scenario = "main", sal_coast_minus_upstream = sal_coast(mort_slopes))
+} else {
+  amb <- dm$dead == 1 & dm$reloc_ambiguous %in% TRUE
+  d_excl <- dm[!amb, ]
+  d_aliv <- dm; d_aliv$dead[amb] <- 0L
+  sens_reloc <- data.frame(
+    scenario = c("main", "ambiguous excluded", "ambiguous alive"),
+    sal_coast_minus_upstream = c(sal_coast(mort_slopes),
+                                 sal_coast(filter_slopes(fit_mort(d_excl))),
+                                 sal_coast(filter_slopes(fit_mort(d_aliv)))))
+}
 
 ## 7b. Multi-stemmed trees included.
 tr_ms <- add_crowding(prep_trees(dat$trees, transects, seg_len_m, include_multistem = TRUE), crowd_radius_m)

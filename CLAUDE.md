@@ -30,7 +30,7 @@ reject. Do not use descriptive summaries that can only confirm it.
 
 Survey and environmental data:
 
-- **Belt transects:** 10 m wide (5 m each side of the centre line), with mapped stems.
+- **Belt transects:** 10 m wide (5 m each side of the centre line) at Upper and Lower; Middle (Turkey Island) was sampled on the west side only, 5 m wide (`belt_width_m` in `transects`). Stems are mapped by distance along the line; side is recorded only at Middle.
 - **Size threshold:** stems ≥10 cm DBH and ≥3 m tall. Multi-stemmed trees were excluded in the manuscript.
 - **Surveys:** original survey 1995–1997 (t1), resurvey 2017 or 2019 (t2). The exact year per transect must be filled in.
 - **Tree fates:** survivor, dead, or recruit (ingrowth past 10 cm). Trees that could not be relocated were scored dead.
@@ -62,7 +62,7 @@ Rscript R/cff_tolerance_filter_workflow.R
 ```
 
 - **Real data:** set `SIMULATE <- FALSE` in section 0 and place the CSVs in `data/`.
-- **Required packages:** dplyr, tidyr, ggplot2, glmmTMB, emmeans, mclust.
+- **Required packages:** dplyr, tidyr, ggplot2, glmmTMB, emmeans, mclust (plus readxl for `R/build_trees_csv.R`; DHARMa optional).
 - **Tested environment:** R 4.3.3, dplyr 1.1.4, glmmTMB 1.1.8, emmeans 1.10.0.
 - **Written out in base R, no package needed:** beta-diversity partitioning, Mann–Kendall/Sen trend tests, trait null models, and the maximum-entropy (CATS) model. This keeps every step visible. Don't swap in betapart, modifiedmk, or FD without checking that the results match.
 
@@ -76,12 +76,13 @@ Rscript R/cff_tolerance_filter_workflow.R
 | `transect` | `Upper` / `Middle` / `Lower` |
 | `species` | species code |
 | `dist_m` | distance along the centre line (m) |
-| `side` | `E` / `W` |
+| `side` | `E` / `W`, or NA where not recorded (Upper, Lower) |
 | `dbh1` | DBH at t1 in cm (NA for recruits) |
 | `dbh2` | DBH at t2 in cm (NA if dead) |
 | `status` | `survivor` / `dead` / `recruit` |
-| `reloc_ambiguous` | TRUE if scored dead because the tree could not be found |
+| `reloc_ambiguous` | TRUE if scored dead because the tree could not be found; NA if not recorded (current workbook) |
 | `multistem` | TRUE / FALSE |
+| `n_stems` | optional; number of stems (dbh1/dbh2 are basal-area-equivalent diameters for multi-stem trees) |
 
 **`traits.csv`** — one row per species.
 
@@ -98,6 +99,8 @@ Rscript R/cff_tolerance_filter_workflow.R
 **`wells_daily.csv`** — `date`, `transect`, `ec_uScm` (daily mean groundwater conductivity).
 
 The script runs integrity checks with `stopifnot` right after loading. Keep those checks.
+
+**Building `trees.csv`:** `Rscript R/build_trees_csv.R` converts the field workbook `data/Trees_Unaltered.xlsx` (sheets MS, TK, LK) and writes `data/trees.csv`, `data/trees_build_anomalies.csv` and `data/trees_build_summary.csv`. The rules it applies (snags, extra-stem rows, marker rows, the 10 cm threshold) are listed at the top of the script. The workbook has no recruits; they must be added before analysis. Needs the `readxl` package.
 
 ## Pipeline map (stage → claim tested)
 
@@ -131,7 +134,7 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 - **Transect order matters:** `lev <- c("Upper","Middle","Lower")` runs upstream to coast. Contrasts and ordering tests assume this order.
 - **`emtrends` needs `nesting = NULL`.** The offset variable (`interval_yr`) is constant within transect, so emmeans would otherwise detect spurious nesting and fail.
 - **dplyr splicing:** functions returning named vectors are passed to `summarise()` as `as.data.frame(t(f(...)))` so the columns splice. `as.list()` does not work.
-- **Crowding covariate:** lateral position is approximated as ±2.5 m by side, because the survey records side, not offset. End-of-transect edge effects are not corrected.
+- **Crowding covariate:** lateral position is approximated as ±2.5 m by side, because the survey records side, not offset; where side is NA, trees sit on the centre line. End-of-transect edge effects are not corrected.
 - **Maxent prior:** pooled across all communities, including the focal one, with a small epsilon so no observed species has zero prior. A leave-one-transect-out prior would be stricter (TODO).
 - **Simulated data:** two scenarios (`CFF_SCENARIO`). `salinity` plants a salinity filter strengthening toward the coast: expect a negative `sal_c` mortality slope that steepens Upper → Lower and a positive 6e contrast. `succession` plants no salinity filter; one dominant, high-salinity-score species (SP01) survives better everywhere: expect a null `sal_c` contrast, 6e near zero, and 7e showing that dropping SP01 removes the composition signal. The mixture model may pick fewer than 3 clusters; that shows the assemblage test can fail.
 - **Survey years:** `years_confirmed <- FALSE` in section 0 makes the script warn until the real years are entered.
