@@ -1,0 +1,147 @@
+# CFF Environmental Tolerance Filter — Analysis Project
+
+## What this project is
+
+Statistical analysis for a manuscript on coastal floodplain forests (CFF) along the
+lower Suwannee River, Florida. The manuscript proposes a conceptual model
+(its Figure 1) and this code tests it with a tree resurvey dataset.
+
+**The conceptual model**
+
+- **Panel A:** A common pool of CFF tree species spans the riverine-to-tidal
+  gradient. Three species-level tolerances (flood, shade, salinity) act as
+  sequential environmental filters of unknown selectivity. Filtering produces
+  three community assemblages: Riverine, Transition, Tidal.
+- **Panel B:** The dominant filter changes with distance from the river mouth.
+  Shade/flood tolerance dominates upstream and salinity dominates at the coast.
+  As conditions change, sites follow successional pathways toward the more
+  stress-tolerant (tidal) assemblage, and the transition zone moves upstream.
+
+The goal is an analysis in which this figure is a hypothesis the data can
+reject. Do not use descriptive summaries that can only confirm it.
+
+## Study system facts the code depends on
+
+| Transect | River km | Length (m) | Wells | Notes |
+|---|---|---|---|---|
+| Upper | 42 | 1009 | yes (2017–2018) | Located in a state park beside a first-magnitude spring |
+| Middle | 20 | 411 | **none** | Hydrology hindcast is unvalidated |
+| Lower | 5 | 145.5 | yes (2016–2018) | Only site with original soil conductivity data |
+
+Survey and environmental data:
+
+- **Belt transects:** 10 m wide (5 m each side of the centre line), with mapped stems.
+- **Size threshold:** stems ≥10 cm DBH and ≥3 m tall. Multi-stemmed trees were excluded in the manuscript.
+- **Surveys:** original survey 1995–1997 (t1), resurvey 2017 or 2019 (t2). The exact year per transect must be filled in.
+- **Tree fates:** survivor, dead, or recruit (ingrowth past 10 cm). Trees that could not be relocated were scored dead.
+- **Species and tolerances:** about 30 species, each with literature-derived tolerance scores (1–4) for shade, flood, and salinity.
+- **Hydrology:** daily hindcast water levels for 1990–2018, from regressions of well levels on river gage stage.
+- **River gages:** discharge at Wilcox. Salinity at Gopher River covers 1999–2015 and at West Pass 1995–2000, so the two records don't overlap.
+- **Sea level:** the Cedar Key tide gage (NOAA station 8727520) supplies the sea level anomaly.
+
+## Repository layout
+
+```
+CLAUDE.md                          this file
+R/cff_tolerance_filter_workflow.R  full annotated pipeline (single script)
+data/                              input CSVs (not committed; see data contract)
+cff_outputs/                       generated tables, figures, results .rds
+```
+
+## How to run
+
+```bash
+# Fast smoke test on simulated data (~1–2 min)
+CFF_QUICK=TRUE Rscript R/cff_tolerance_filter_workflow.R
+
+# Full run (several minutes; slowest step is Stage 7c refits)
+Rscript R/cff_tolerance_filter_workflow.R
+```
+
+- **Real data:** set `SIMULATE <- FALSE` in section 0 and place the CSVs in `data/`.
+- **Required packages:** dplyr, tidyr, ggplot2, glmmTMB, emmeans, mclust.
+- **Tested environment:** R 4.3.3, dplyr 1.1.4, glmmTMB 1.1.8, emmeans 1.10.0.
+- **Written out in base R, no package needed:** beta-diversity partitioning, Mann–Kendall/Sen trend tests, trait null models, and the maximum-entropy (CATS) model. This keeps every step visible. Don't swap in betapart, modifiedmk, or FD without checking that the results match.
+
+## Data contract (files in `data/`)
+
+**`trees.csv`** — one row per stem ever recorded.
+
+| Column | Contents |
+|---|---|
+| `tree_id` | unique stem ID |
+| `transect` | `Upper` / `Middle` / `Lower` |
+| `species` | species code |
+| `dist_m` | distance along the centre line (m) |
+| `side` | `E` / `W` |
+| `dbh1` | DBH at t1 in cm (NA for recruits) |
+| `dbh2` | DBH at t2 in cm (NA if dead) |
+| `status` | `survivor` / `dead` / `recruit` |
+| `reloc_ambiguous` | TRUE if scored dead because the tree could not be found |
+| `multistem` | TRUE / FALSE |
+
+**`traits.csv`** — one row per species.
+
+| Column | Contents |
+|---|---|
+| `species` | species code (must match `trees.csv`) |
+| `shade`, `flood`, `salinity` | tolerance scores, 1–4 |
+| `shade_min`, `shade_max`, `flood_min`, `flood_max`, `salinity_min`, `salinity_max` | plausible score range where sources disagree |
+
+**`hydro_daily.csv`** — `date`, `transect`, `wl_cm` (relative to the ground surface), `wl_se` (prediction SE).
+
+**`gage_daily.csv`** — `date`, `Q_cms` (Wilcox discharge), `sal_gr_ppt` (Gopher River salinity, NA outside its record), `sl_cm` (Cedar Key water level anomaly).
+
+**`wells_daily.csv`** — `date`, `transect`, `ec_uScm` (daily mean groundwater conductivity).
+
+The script runs integrity checks with `stopifnot` right after loading. Keep those checks.
+
+## Pipeline map (stage → claim tested)
+
+| Stage | What it does | Claim |
+|---|---|---|
+| A | Baselga Sørensen partition (turnover vs nestedness), between transects and t1→t2 | A1: common pool |
+| 2 | Flood metrics in equal pre-t1 / pre-t2 windows with Monte Carlo hindcast uncertainty; Mann–Kendall/Sen trends; salinity-exposure index bridged through discharge and sea level | Precondition for B2: did the environment change? |
+| 3 | Variance of each tolerance across the pool; permutation Spearman tests of the trade-offs | Are the filter axes usable? |
+| 4a | Community-weighted means and functional dispersion vs trait-shuffle nulls (standardised effect sizes), per segment and per transect | A2, B1 |
+| 4b | Maximum-entropy model with the pooled-abundance prior; lambdas = filter selectivity | A2 ("selectivity unknown") |
+| 5 | Tree-level glmmTMB models: mortality (cloglog link, offset log interval), growth (relative growth rate), recruitment (negative binomial). Tolerance × transect interactions via `emtrends`, plus a coast-minus-upstream contrast | Core test of A2, B1 |
+| 6 | Gaussian mixtures (1–4 clusters, BIC) on segment trait profiles; moving-block bootstrap; state transition matrix; block sign-flip tests on change vectors; 3!-permutation ordering test | A3, B2 |
+| 7 | Sensitivity: relocation handling, including multi-stemmed trees, tolerance-score draws, segment length (20 / 50 m) | Robustness |
+
+## Design constraints — do not overclaim
+
+- **Only three transects and two surveys.** Transect is a fixed 3-level factor. Models can show that filter strength differs among the three positions, but cannot separate environment from site identity. Never treat transect-level environmental variables as continuous predictors with real replication.
+- **Ordering tests have a floor.** Continuum-ordering tests have a minimum attainable p of 1/6 ≈ 0.17. Report it as is.
+- **Segments are spatially autocorrelated.** Use block resampling and block sign-flips; segment-level p-values are otherwise optimistic.
+- **The Lower transect yields only ~5 segments** at 30 m. Report that imbalance.
+- **Upper had zero recruits** in the real data, so it is dropped from the recruitment model to avoid complete separation. There are about 60 recruits in total, so treat recruitment results as weak evidence.
+- **The salinity index is relative exposure**, not absolute groundwater salinity. Middle has no groundwater index; do not borrow one from another transect.
+- **Alternative explanations the analysis must acknowledge:**
+  - post-logging stand development (self-thinning), partly absorbed by the crowding covariate;
+  - storm-surge disturbance between surveys (Hurricane Hermine, 2016), which two surveys cannot separate from gradual change;
+  - spring influence at the Upper transect.
+
+## Implementation notes and gotchas
+
+- **Transect order matters:** `lev <- c("Upper","Middle","Lower")` runs upstream to coast. Contrasts and ordering tests assume this order.
+- **`emtrends` needs `nesting = NULL`.** The offset variable (`interval_yr`) is constant within transect, so emmeans would otherwise detect spurious nesting and fail.
+- **dplyr splicing:** functions returning named vectors are passed to `summarise()` as `as.data.frame(t(f(...)))` so the columns splice. `as.list()` does not work.
+- **Crowding covariate:** lateral position is approximated as ±2.5 m by side, because the survey records side, not offset. End-of-transect edge effects are not corrected.
+- **Maxent prior:** pooled across all communities, including the focal one, with a small epsilon so no observed species has zero prior. A leave-one-transect-out prior would be stricter (TODO).
+- **Simulated data:** the built-in simulation plants a salinity filter at the coast. The smoke test should recover a negative `sal_c` mortality slope that steepens Upper → Lower. On the simulated data, the mixture model picks 2 clusters, not 3; this is expected and shows the assemblage test can fail.
+
+## TODO (next steps)
+
+1. Fill in the actual t1 / t2 survey years per transect in the `transects` table.
+2. Replace `hindcast_ar1` with the lag-1 residual autocorrelation from the well-vs-stage regressions.
+3. Export the real data to the CSV formats above. Build the tolerance min/max ranges from source disagreements.
+4. Run on the real data. Add residual diagnostics (DHARMa) for the glmmTMB models.
+5. Optional: leave-one-transect-out maxent prior; transect-end edge correction for crowding; year-block bootstrap for the salinity bridge models.
+6. Consider splitting the single script into stage files under `R/` with a `run_all.R` driver once the analysis is stable.
+
+## Confidentiality
+
+This folder holds only analysis code and the methods context needed to run it.
+Do not add peer-review comments, reviewer identities, co-author comments,
+manuscript text, or unpublished data files to version control.
