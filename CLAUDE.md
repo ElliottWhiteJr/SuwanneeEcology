@@ -34,7 +34,7 @@ Survey and environmental data:
 - **Size threshold:** stems ≥10 cm DBH and ≥3 m tall. Multi-stemmed trees were excluded in the manuscript.
 - **Surveys:** original survey 1995–1997 (t1), resurvey 2017 or 2019 (t2). The exact year per transect must be filled in.
 - **Tree fates:** survivor, dead, or recruit (ingrowth past 10 cm). Trees that could not be relocated were scored dead.
-- **Species and tolerances:** about 30 species, each with literature-derived tolerance scores (1–4) for shade, flood, and salinity.
+- **Species and tolerances:** 30 species, each with literature-derived ordinal tolerance scores: shade and flood on 1–3, salinity on 1–4. Flood is nearly invariant (one intolerant species) and salinity is skewed (only three species score above "low", one "high"), so these axes rest on very few species.
 - **Hydrology:** daily hindcast water levels for 1990–2018, from regressions of well levels on river gage stage.
 - **River gages:** discharge at Wilcox. Salinity at Gopher River covers 1999–2015 and at West Pass 1995–2000, so the two records don't overlap.
 - **Sea level:** the Cedar Key tide gage (NOAA station 8727520) supplies the sea level anomaly.
@@ -51,8 +51,11 @@ cff_outputs/                       generated tables, figures, results .rds
 ## How to run
 
 ```bash
-# Fast smoke test on simulated data (~1–2 min)
+# Fast smoke test on simulated data (~1–2 min); salinity filter planted
 CFF_QUICK=TRUE Rscript R/cff_tolerance_filter_workflow.R
+
+# Same, but no salinity filter: a dominant salt-tolerant species gains by succession
+CFF_QUICK=TRUE CFF_SCENARIO=succession CFF_OUT=cff_outputs/succession Rscript R/cff_tolerance_filter_workflow.R
 
 # Full run (several minutes; slowest step is Stage 7c refits)
 Rscript R/cff_tolerance_filter_workflow.R
@@ -85,7 +88,7 @@ Rscript R/cff_tolerance_filter_workflow.R
 | Column | Contents |
 |---|---|
 | `species` | species code (must match `trees.csv`) |
-| `shade`, `flood`, `salinity` | tolerance scores, 1–4 |
+| `shade`, `flood`, `salinity` | ordinal tolerance scores (integers within 1–4; currently 1–3 for shade and flood) |
 | `shade_min`, `shade_max`, `flood_min`, `flood_max`, `salinity_min`, `salinity_max` | plausible score range where sources disagree |
 
 **`hydro_daily.csv`** — `date`, `transect`, `wl_cm` (relative to the ground surface), `wl_se` (prediction SE).
@@ -102,12 +105,12 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 |---|---|---|
 | A | Baselga Sørensen partition (turnover vs nestedness), between transects and t1→t2 | A1: common pool |
 | 2 | Flood metrics in equal pre-t1 / pre-t2 windows with Monte Carlo hindcast uncertainty; Mann–Kendall/Sen trends; salinity-exposure index bridged through discharge and sea level | Precondition for B2: did the environment change? |
-| 3 | Variance of each tolerance across the pool; permutation Spearman tests of the trade-offs | Are the filter axes usable? |
+| 3 | Variance of each tolerance across the pool; permutation Spearman tests of the trade-offs; species carrying each axis (3c); manuscript species clustering (PCA + Ward, k = 3) with an independent-shuffle structure test and adjusted-Rand stability under score draws (3d) | Are the filter axes usable? Are "tolerance assemblages" real? |
 | 4a | Community-weighted means and functional dispersion vs trait-shuffle nulls (standardised effect sizes), per segment and per transect | A2, B1 |
 | 4b | Maximum-entropy model with the pooled-abundance prior; lambdas = filter selectivity | A2 ("selectivity unknown") |
 | 5 | Tree-level glmmTMB models: mortality (cloglog link, offset log interval), growth (relative growth rate), recruitment (negative binomial). Tolerance × transect interactions via `emtrends`, plus a coast-minus-upstream contrast | Core test of A2, B1 |
-| 6 | Gaussian mixtures (1–4 clusters, BIC) on segment trait profiles; moving-block bootstrap; state transition matrix; block sign-flip tests on change vectors; 3!-permutation ordering test | A3, B2 |
-| 7 | Sensitivity: relocation handling, including multi-stemmed trees, tolerance-score draws, segment length (20 / 50 m) | Robustness |
+| 6 | Gaussian mixtures (1–4 clusters, BIC) on segment trait profiles; moving-block bootstrap; state transition matrix; block sign-flip tests on change vectors; 3!-permutation ordering test; Upper negative control (6e); manuscript Riverine:Tidal IV ratio with block-bootstrap CI and cluster-label permutation null (6f) | A3, B2 |
+| 7 | Sensitivity: relocation handling, including multi-stemmed trees, tolerance-score draws, segment length (20 / 50 m), leave-one-species-out (7e) | Robustness |
 
 ## Design constraints — do not overclaim
 
@@ -120,7 +123,8 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 - **Alternative explanations the analysis must acknowledge:**
   - post-logging stand development (self-thinning), partly absorbed by the crowding covariate;
   - storm-surge disturbance between surveys (Hurricane Hermine, 2016), which two surveys cannot separate from gradual change;
-  - spring influence at the Upper transect.
+  - spring influence at the Upper transect;
+  - a dominant salt-tolerant species (*Taxodium distichum*) gaining at all transects through succession, which moves every salinity statistic in the predicted direction without any salinity filter. Stages 6e, 6f and 7e test this.
 
 ## Implementation notes and gotchas
 
@@ -129,11 +133,13 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 - **dplyr splicing:** functions returning named vectors are passed to `summarise()` as `as.data.frame(t(f(...)))` so the columns splice. `as.list()` does not work.
 - **Crowding covariate:** lateral position is approximated as ±2.5 m by side, because the survey records side, not offset. End-of-transect edge effects are not corrected.
 - **Maxent prior:** pooled across all communities, including the focal one, with a small epsilon so no observed species has zero prior. A leave-one-transect-out prior would be stricter (TODO).
-- **Simulated data:** the built-in simulation plants a salinity filter at the coast. The smoke test should recover a negative `sal_c` mortality slope that steepens Upper → Lower. On the simulated data, the mixture model picks 2 clusters, not 3; this is expected and shows the assemblage test can fail.
+- **Simulated data:** two scenarios (`CFF_SCENARIO`). `salinity` plants a salinity filter strengthening toward the coast: expect a negative `sal_c` mortality slope that steepens Upper → Lower and a positive 6e contrast. `succession` plants no salinity filter; one dominant, high-salinity-score species (SP01) survives better everywhere: expect a null `sal_c` contrast, 6e near zero, and 7e showing that dropping SP01 removes the composition signal. The mixture model may pick fewer than 3 clusters; that shows the assemblage test can fail.
+- **Survey years:** `years_confirmed <- FALSE` in section 0 makes the script warn until the real years are entered.
+- **Species-cluster labels:** 1 = lowest mean salinity score ("Riverine"), k = highest ("Tidal"). The 6f ratio is cluster 1 : cluster k.
 
 ## TODO (next steps)
 
-1. Fill in the actual t1 / t2 survey years per transect in the `transects` table.
+1. Fill in the actual t1 / t2 survey years per transect in the `transects` table, then set `years_confirmed <- TRUE`.
 2. Replace `hindcast_ar1` with the lag-1 residual autocorrelation from the well-vs-stage regressions.
 3. Export the real data to the CSV formats above. Build the tolerance min/max ranges from source disagreements.
 4. Run on the real data. Add residual diagnostics (DHARMa) for the glmmTMB models.

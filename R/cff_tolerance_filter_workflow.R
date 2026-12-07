@@ -11,8 +11,19 @@
 ##    B2  Over time, sites move toward the tidal assemblage            -> Stage 6
 ##
 ##  Stage 2 tests the precondition for B2 (that the environment changed).
-##  Stage 3 checks the filter axes themselves (the shade-flood trade-off).
-##  Stage 7 runs the sensitivity analyses.
+##  Stage 3 checks the filter axes themselves (the shade-flood trade-off, how
+##          many species carry each axis) and reproduces the manuscript's
+##          species clustering with a structure test and a stability test.
+##  Stage 6e-f add an Upper-transect negative control and put uncertainty and
+##          a null on the manuscript's Riverine:Tidal importance-value ratio.
+##  Stage 7 runs the sensitivity analyses, including leave-one-species-out.
+##
+##  ALTERNATIVE TO RULE OUT. A dominant species that happens to score high on
+##  salinity tolerance (Taxodium distichum in the real pool) can increase at
+##  every transect through succession alone. That would move every salinity
+##  statistic in the "predicted" direction without any salinity filter. The
+##  simulation's "succession" scenario plants exactly this; Stages 6e, 6f and
+##  7e are built to tell it apart from a real salinity filter.
 ##
 ##  DESIGN NOTE. There are only 3 transects x 2 surveys. Replication therefore
 ##  comes from trees, species, and segments within transects. "Transect" is a
@@ -43,10 +54,13 @@ suppressPackageStartupMessages({
 ## -----------------------------------------------------------------------------
 SIMULATE <- TRUE
 QUICK    <- as.logical(Sys.getenv("CFF_QUICK", "FALSE"))
+## Which known answer the simulation plants (see simulate_cff): "salinity" or
+## "succession". Ignored when SIMULATE is FALSE.
+SIM_SCENARIO <- Sys.getenv("CFF_SCENARIO", "salinity")
 
 data_dir <- "data"
-out_dir  <- "cff_outputs"
-dir.create(out_dir, showWarnings = FALSE)
+out_dir  <- Sys.getenv("CFF_OUT", "cff_outputs")
+dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
 seg_len_m        <- 30     # target segment length; Stage 7 re-runs at 20 and 50 m
 belt_width_m     <- 10     # belt transect width (5 m each side)
@@ -63,6 +77,10 @@ n_trait_draws <- if (QUICK) 4   else 50    # tolerance-score uncertainty draws
 hindcast_ar1  <- 0.9   # lag-1 autocorrelation of hindcast residuals.
                        # EDIT: take this from the well-vs-river-stage regression.
 block_len     <- 3     # adjacent segments per block (spatial autocorrelation)
+n_boot_iv     <- if (QUICK) 99  else 999   # block bootstrap for cluster importance values
+n_perm_iv     <- if (QUICK) 199 else 1999  # cluster-label permutations for the IV ratio
+n_jack_sp     <- if (QUICK) 5   else Inf   # leave-one-species-out refits (Inf = every species)
+k_species_clusters <- 3                    # manuscript's species clustering (PCA + Ward)
 
 set.seed(20261202)
 lev <- c("Upper", "Middle", "Lower")   # upstream -> coast; order matters below
@@ -78,6 +96,10 @@ transects <- data.frame(
   t2_year  = c(2019, 2017, 2017)
 )
 transects$interval_yr <- transects$t2_year - transects$t1_year
+years_confirmed <- FALSE   # EDIT: set TRUE once the years above are the real ones
+if (!years_confirmed)
+  warning("Survey years in `transects` are placeholders; mortality and growth rates ",
+          "scale with the interval. Fill them in before reporting results.")
 
 ## -----------------------------------------------------------------------------
 ## INPUT FILES (used when SIMULATE <- FALSE)
@@ -104,19 +126,29 @@ transects$interval_yr <- transects$t2_year - transects$t1_year
 ## -----------------------------------------------------------------------------
 ## 1. DATA: simulate or read
 ## -----------------------------------------------------------------------------
-simulate_cff <- function(transects) {
-  ## Synthetic data with a known answer: salinity filtering is built in at the
-  ## Lower transect and strengthens toward the coast; flood tolerance varies
-  ## little among species, as in the real pool. Use it to check that each stage
-  ## recovers what was planted before trusting it on the real data.
+simulate_cff <- function(transects, scenario = c("salinity", "succession")) {
+  ## Synthetic data with a known answer. The tolerance distributions mimic the
+  ## real pool: shade and flood on a 3-level scale, flood almost invariant (one
+  ## intolerant species), and salinity skewed (most species "none"/"low", one
+  ## "high"). SP01 plays the role of a dominant, salt-tolerant, flood-tolerant
+  ## canopy species that is abundant at every transect.
+  ##   scenario "salinity":   a salinity filter on mortality and recruitment,
+  ##                          strengthening toward the coast (Figure 1 true).
+  ##   scenario "succession": NO salinity filter anywhere. SP01 simply survives
+  ##                          better at every transect (autogenic succession),
+  ##                          so composition still drifts toward the
+  ##                          "salt-tolerant" end. The tests must NOT read this
+  ##                          as salinity filtering (Figure 1 false).
+  ## Run both before trusting any stage on the real data.
+  scenario <- match.arg(scenario)
   n_sp <- 30
   sp <- sprintf("SP%02d", 1:n_sp)
-  shade <- sample(1:4, n_sp, TRUE, prob = c(.3, .3, .25, .15))
-  flood <- sample(2:3, n_sp, TRUE); flood[sample(n_sp, 2)] <- c(1, 4)
-  sal   <- pmin(4, pmax(1, round(2.5 - 0.4 * (shade - 2.5) + rnorm(n_sp, 0, 0.9))))
-  rng <- function(x) list(lo = pmax(1, x - rbinom(length(x), 1, .3)),
-                          hi = pmin(4, x + rbinom(length(x), 1, .3)))
-  r_sh <- rng(shade); r_fl <- rng(flood); r_sa <- rng(sal)
+  sal   <- c(4, 3, 3, sample(c(rep(1, 18), rep(2, 9))))
+  shade <- c(2, 1, 3, sample(rep(1:3, length.out = n_sp - 3)))
+  flood <- c(3, 3, 3, sample(c(1, rep(2, 16), rep(3, 10))))
+  rng <- function(x, top) list(lo = pmax(1, x - rbinom(length(x), 1, .3)),
+                               hi = pmin(top, x + rbinom(length(x), 1, .3)))
+  r_sh <- rng(shade, 3); r_fl <- rng(flood, 3); r_sa <- rng(sal, 4)
   traits <- data.frame(species = sp, shade, flood, salinity = sal,
                        shade_min = r_sh$lo, shade_max = r_sh$hi,
                        flood_min = r_fl$lo, flood_max = r_fl$hi,
@@ -124,8 +156,12 @@ simulate_cff <- function(transects) {
 
   zc <- function(x) (x - mean(x)) / sd(x)
   S <- cbind(shade = zc(shade), flood = zc(flood), sal = zc(sal))
-  b_comp <- list(Upper = c(-0.5, 0.3, -1.0), Middle = c(-0.2, 0.1, 0), Lower = c(0, 0, 1.2))
-  b_mort <- list(Upper = c(0.3, -0.2, 0), Middle = c(0, 0, -0.4), Lower = c(0, 0, -0.7))
+  dom <- c(2.5, rnorm(n_sp - 1, 0, 0.6))          # SP01 dominant everywhere
+  b_comp <- list(Upper = c(-0.5, 0.3, -0.6), Middle = c(-0.2, 0.1, 0), Lower = c(0, 0, 0.6))
+  b_mort <- if (scenario == "salinity")
+    list(Upper = c(0.3, -0.2, 0), Middle = c(0, 0, -0.4), Lower = c(0, 0, -0.7))
+  else list(Upper = c(0.3, -0.2, 0), Middle = c(0, 0, 0), Lower = c(0, 0, 0))
+  sp_mort <- if (scenario == "succession") c(-1.5, rep(0, n_sp - 1)) else rep(0, n_sp)
   base_h <- c(Upper = 0.012, Middle = 0.02, Lower = 0.03)
   dens   <- c(Upper = 450, Middle = 600, Lower = 900)          # stems per ha
   rec    <- c(Upper = 0, Middle = 1.5, Lower = 3)              # recruits per ha per yr
@@ -135,10 +171,10 @@ simulate_cff <- function(transects) {
     tr <- transects$transect[i]; L <- transects$length_m[i]; Tt <- transects$interval_yr[i]
     area_ha <- L * 10 / 1e4
     n <- rpois(1, dens[tr] * area_ha)
-    w <- as.vector(exp(S %*% b_comp[[tr]]))
+    w <- as.vector(exp(S %*% b_comp[[tr]] + dom))
     spp <- sample(sp, n, TRUE, prob = w / sum(w)); idx <- match(spp, sp)
     dbh1 <- 10 + rlnorm(n, 2.4, 0.7)
-    h <- base_h[tr] * as.vector(exp(S[idx, ] %*% b_mort[[tr]]))
+    h <- base_h[tr] * as.vector(exp(S[idx, ] %*% b_mort[[tr]] + sp_mort[idx]))
     dead <- rbinom(n, 1, 1 - exp(-h * Tt))
     rgr <- pmax(0, rnorm(n, ifelse(tr == "Upper", 0.012, 0.007), 0.005))
     d <- data.frame(transect = tr, species = spp, dist_m = runif(n, 0, L),
@@ -148,7 +184,8 @@ simulate_cff <- function(transects) {
     n_rec <- rpois(1, rec[tr] * area_ha * Tt)
     if (n_rec > 0) {
       present <- unique(spp)
-      wr <- exp(1.0 * S[match(present, sp), "sal"])
+      wr <- if (scenario == "salinity") exp(1.0 * S[match(present, sp), "sal"])
+            else exp(dom[match(present, sp)])
       d <- rbind(d, data.frame(transect = tr,
                                species = present[sample.int(length(present), n_rec, TRUE, prob = wr)],
                                dist_m = runif(n_rec, 0, L), side = sample(c("E", "W"), n_rec, TRUE),
@@ -187,7 +224,8 @@ simulate_cff <- function(transects) {
 }
 
 if (SIMULATE) {
-  dat <- simulate_cff(transects)
+  dat <- simulate_cff(transects, SIM_SCENARIO)
+  cat("\nSIMULATED DATA, scenario =", SIM_SCENARIO, "\n")
 } else {
   rd <- function(f) read.csv(file.path(data_dir, f), stringsAsFactors = FALSE)
   dat <- list(trees = rd("trees.csv"), traits = rd("traits.csv"),
@@ -200,7 +238,15 @@ if (SIMULATE) {
 
 ## Basic integrity checks: every species needs tolerance scores, statuses must
 ## be the three expected values, and DBH must be present where it should be.
-stopifnot(all(unique(dat$trees$species) %in% dat$traits$species),
+## Tolerance scores are ordinal: 1-3 for shade and flood and 1-4 for salinity in
+## the current compilation (Supp. Tables 2-3); any integer scale from 1 to 4 is
+## accepted, and every score must sit inside its plausible range.
+for (v in c("shade", "flood", "salinity")) {
+  x <- dat$traits[[v]]; lo <- dat$traits[[paste0(v, "_min")]]; hi <- dat$traits[[paste0(v, "_max")]]
+  stopifnot(all(x %in% 1:4), all(lo <= x), all(x <= hi), all(lo >= 1), all(hi <= 4))
+}
+stopifnot(!anyDuplicated(dat$traits$species),
+          all(unique(dat$trees$species) %in% dat$traits$species),
           all(dat$trees$status %in% c("survivor", "dead", "recruit")),
           all(!is.na(dat$trees$dbh1[dat$trees$status != "recruit"])),
           all(!is.na(dat$trees$dbh2[dat$trees$status != "dead"])))
@@ -263,6 +309,16 @@ cat("\nSegments per transect (target length", seg_len_m, "m):\n")
 print(tapply(tr_main$seg, tr_main$transect, max))
 
 results <- list()
+
+## Draw each species' tolerance scores uniformly within its plausible range
+## (used in Stages 3d and 7c).
+draw_traits <- function(tt) {
+  for (v in c("shade", "flood", "salinity")) {
+    lo <- tt[[paste0(v, "_min")]]; hi <- tt[[paste0(v, "_max")]]
+    tt[[v]] <- lo + vapply(hi - lo, function(w) sample.int(w + 1, 1) - 1L, integer(1))
+  }
+  tt
+}
 
 ## =============================================================================
 ## STAGE A. IS THERE ONE COMMON POOL?  (claim A1)
@@ -435,6 +491,84 @@ trait_cor <- rbind(shade_flood    = perm_cor(Tr[, "shade"], Tr[, "flood"]),
 results$trait_var <- trait_var; results$trait_cor <- trait_cor
 cat("\n[Stage 3] Tolerance variation across the pool:\n"); print(trait_var, digits = 3, row.names = FALSE)
 cat("\n[Stage 3] Trade-offs among tolerances across species (prediction: shade-flood rho < 0):\n"); print(trait_cor, digits = 3)
+
+## 3c. How many species carry each axis? With ordinal scores and ~30 species,
+##     the extreme score levels can be held by one or two species (in the current scores,
+##     only one species is flood intolerant and only three score above "low"
+##     for salinity). Any filter estimate on such an axis is effectively a
+##     statement about those species, so list them, with their share of t1
+##     basal area. Stage 7e refits the key tests without each of them.
+ba_pool <- tapply(tr_main$ba1, tr_main$species, sum)[pool]
+rare_level_n <- 3   # a score level held by this many species or fewer is "rare"
+axis_support <- do.call(rbind, lapply(colnames(Tr), function(v) {
+  x <- Tr[, v]; tab <- table(x)
+  rare <- pool[x %in% as.numeric(names(tab)[tab <= rare_level_n])]
+  data.frame(trait = v,
+             species_per_level = paste(sprintf("%s:%d", names(tab), tab), collapse = " "),
+             n_rare_level_species = length(rare),
+             ba_share_rare = sum(ba_pool[rare]) / sum(ba_pool),
+             rare_level_species = paste(sprintf("%s(%d)", rare, x[rare]), collapse = " "))
+}))
+results$axis_support <- axis_support
+cat("\n[Stage 3c] Species carrying each tolerance axis (rare level = held by", rare_level_n,
+    "or fewer species; ba_share = their share of pool t1 basal area):\n")
+print(axis_support, digits = 2, row.names = FALSE)
+
+## 3d. The manuscript's species clustering, reproduced and tested. The draft
+##     clusters species on their three scores (PCA + hierarchical clustering on
+##     principal components, FactoMineR::HCPC: Ward on standardised scores,
+##     then k-means consolidation). Clustering always returns clusters, so two
+##     checks decide whether "three tolerance assemblages" means anything:
+##       (i)  structure: is the between-cluster share of variance larger than
+##            when each tolerance is shuffled independently across species
+##            (same marginal score distributions, no joint structure)?
+##       (ii) stability: do species keep their cluster when scores are redrawn
+##            within their plausible ranges (adjusted Rand index vs the main
+##            partition; 1 = identical, ~0 = chance agreement)?
+species_clusters <- function(Tm, k) {
+  Z <- scale(Tm); Z[, apply(Tm, 2, sd) == 0] <- 0
+  cl <- cutree(hclust(dist(Z), "ward.D2"), k)
+  cen <- apply(Z, 2, function(z) tapply(z, cl, mean))
+  km <- tryCatch(kmeans(Z, centers = cen, iter.max = 50), error = function(e) NULL)
+  if (!is.null(km)) cl <- km$cluster
+  between <- sum(sapply(split(as.data.frame(Z), cl), function(g)
+    nrow(g) * sum((colMeans(g) - colMeans(Z))^2)))
+  ## label clusters by mean salinity score: 1 = lowest ("Riverine"), k = highest ("Tidal")
+  o <- rank(tapply(Tm[, "salinity"], cl, mean) + 1e-9 * seq_len(k), ties.method = "first")
+  list(cluster = setNames(as.integer(o[as.character(cl)]), rownames(Tm)),
+       r2 = between / sum(Z^2))
+}
+adj_rand <- function(a, b) {
+  tab <- table(a, b); ch <- function(x) sum(x * (x - 1) / 2)
+  s_ij <- ch(tab); s_a <- ch(rowSums(tab)); s_b <- ch(colSums(tab)); s_n <- ch(length(a))
+  e <- s_a * s_b / s_n; mx <- (s_a + s_b) / 2
+  if (mx == e) 1 else (s_ij - e) / (mx - e)
+}
+sc_main <- species_clusters(Tr, k_species_clusters)
+sp_cluster <- sc_main$cluster
+r2_null <- replicate(n_null, species_clusters(apply(Tr, 2, sample), k_species_clusters)$r2)
+tr_tab <- dat$traits[match(pool, dat$traits$species), ]
+ari_draws <- replicate(n_trait_draws, {
+  Td <- as.matrix(draw_traits(tr_tab)[, c("shade", "flood", "salinity")]); rownames(Td) <- pool
+  adj_rand(sp_cluster, species_clusters(Td, k_species_clusters)$cluster)
+})
+cluster_profile <- data.frame(cluster = seq_len(k_species_clusters),
+  n_species = as.vector(table(factor(sp_cluster, levels = seq_len(k_species_clusters)))),
+  apply(Tr, 2, function(x) tapply(x, factor(sp_cluster, levels = seq_len(k_species_clusters)), mean)),
+  members = sapply(seq_len(k_species_clusters), function(k) paste(pool[sp_cluster == k], collapse = " ")))
+results$species_clusters <- cluster_profile
+results$species_cluster_tests <- c(
+  r2_observed = sc_main$r2, r2_null_median = median(r2_null),
+  p_structure = (sum(r2_null >= sc_main$r2) + 1) / (n_null + 1),
+  n_distinct_profiles = nrow(unique(Tr)),
+  ari_median = median(ari_draws), ari_lo = unname(quantile(ari_draws, .05)))
+cat("\n[Stage 3d] Species clusters (manuscript method), labelled by mean salinity score (1 = lowest):\n")
+print(cluster_profile[, c("cluster", "n_species", "shade", "flood", "salinity")], digits = 2, row.names = FALSE)
+cat(sprintf(paste0("[Stage 3d] Between-cluster variance share = %.2f (independent-shuffle null median %.2f, p = %.3f); ",
+                   "%d distinct score profiles among %d species;\n           stability under score draws: ",
+                   "median ARI = %.2f (5th percentile %.2f)\n"),
+            sc_main$r2, median(r2_null), results$species_cluster_tests["p_structure"],
+            nrow(unique(Tr)), length(pool), median(ari_draws), quantile(ari_draws, .05)))
 
 ## =============================================================================
 ## STAGE 4. FILTER SELECTIVITY FROM COMPOSITION  (claims A2, B1)
@@ -626,7 +760,16 @@ results$m_mort <- m_mort; results$mort_slopes <- mort_slopes
 cat("\n[Stage 5a] Mortality: log annual-hazard slope per tolerance unit, by transect.\n",
     "         Prediction: sal_c slope most negative at the coast (contrast < 0).\n")
 print(mort_slopes, digits = 3, row.names = FALSE)
-## Residual checks: DHARMa::simulateResiduals(m_mort) |> plot() if installed.
+## Residual checks (simulation-based, DHARMa) when the package is installed:
+## uniformity, dispersion, and spatial autocorrelation of segment residuals.
+if (requireNamespace("DHARMa", quietly = TRUE)) {
+  res_m <- DHARMa::simulateResiduals(m_mort, n = if (QUICK) 100 else 500)
+  png(file.path(out_dir, "diag_mortality_dharma.png"), width = 1400, height = 700, res = 150)
+  plot(res_m); dev.off()
+  results$diag_mort <- c(uniformity_p = DHARMa::testUniformity(res_m, plot = FALSE)$p.value,
+                         dispersion_p = DHARMa::testDispersion(res_m, plot = FALSE)$p.value)
+  cat("[Stage 5a] DHARMa residual tests (p):\n"); print(round(results$diag_mort, 3))
+} else cat("[Stage 5a] DHARMa not installed; residual diagnostics skipped.\n")
 
 ## 5b. Growth of survivors: annualised relative growth rate.
 dg <- dm |> filter(dead == 0) |>
@@ -670,6 +813,7 @@ if (length(keep_tr) >= 2) {
                      offset(log(seg_area_ha * interval_yr)) + (1 | species) + (1 | segment_id),
                    family = nbinom2, data = dr2)
   rec_slopes <- filter_slopes(m_rec)
+  rec_slopes$converged <- isTRUE(m_rec$sdr$pdHess)
   results$m_rec <- m_rec; results$rec_slopes <- rec_slopes
   cat("[Stage 5c] Recruitment: log-rate slope per tolerance unit (transects with recruits only):\n")
   print(rec_slopes, digits = 3, row.names = FALSE)
@@ -769,6 +913,90 @@ cat(sprintf("[Stage 6d] Spearman rho (rkm vs mean salinity shift) = %.2f; permut
             obs_rho, mean(null_rho <= obs_rho)))
 results$ordering <- c(rho = obs_rho, p = mean(null_rho <= obs_rho))
 
+## 6e. Negative control. Upper has no salinity exposure (riverine, spring-fed),
+##     so under Figure 1 its salinity-CWM shift should be ~0 and smaller than at
+##     Lower. If Upper shifts toward salt-tolerant species as much as Lower, the
+##     shift is not evidence of salinity filtering: a widespread salt-tolerant
+##     species gaining through succession would produce it everywhere.
+##     Moving-block bootstrap of segments within each transect.
+block_boot_mean <- function(d, seg, block) {
+  o <- order(seg); d <- d[o]; n <- length(d); k <- min(block, n)
+  st <- sample.int(n - k + 1, ceiling(n / k), replace = TRUE)
+  mean(head(unlist(lapply(st, function(s) d[s:(s + k - 1)])), n))
+}
+neg_control <- do.call(rbind, lapply(c("d_salinity", "d_shade", "d_flood"), function(v) {
+  du <- delta[delta$transect == "Upper", ]; dl <- delta[delta$transect == "Lower", ]
+  bt <- replicate(n_boot_iv, block_boot_mean(dl[[v]], dl$seg, block_len) -
+                             block_boot_mean(du[[v]], du$seg, block_len))
+  data.frame(trait = v, upper_mean = mean(du[[v]]), lower_mean = mean(dl[[v]]),
+             lower_minus_upper = mean(dl[[v]]) - mean(du[[v]]),
+             lo95 = quantile(bt, .025), hi95 = quantile(bt, .975),
+             n_upper = nrow(du), n_lower = nrow(dl), row.names = NULL)
+}))
+results$neg_control <- neg_control
+cat("\n[Stage 6e] Negative control: CWM shift at Lower minus Upper (prediction for salinity: > 0, Upper ~ 0):\n")
+print(neg_control, digits = 3, row.names = FALSE)
+
+## 6f. The manuscript's Figure 7, with uncertainty. Importance value (IV) of
+##     each species cluster from Stage 3d (relative density + relative
+##     dominance, /2, per transect x survey), and the Riverine:Tidal IV ratio
+##     (lowest- vs highest-salinity cluster). Two questions the draft could not
+##     answer:
+##       (i)  how uncertain are the IVs and the change in log ratio? Segments
+##            are resampled in moving blocks, the SAME segments at t1 and t2,
+##            so the interval reflects spatial sampling of the stand.
+##       (ii) is the change larger than for an arbitrary grouping of species?
+##            Cluster labels are permuted among species (cluster sizes held
+##            fixed). If random groups of the same size change the ratio as
+##            much, the trend says nothing about tolerances.
+seg_sp <- cl_main |> select(transect, seg, species, survey, n, ba) |>
+  pivot_wider(names_from = survey, values_from = c(n, ba), values_fill = 0)
+iv_cluster <- function(ss, clus) {
+  out <- do.call(rbind, lapply(c("t1", "t2"), function(s) {
+    nn <- tapply(ss[[paste0("n_", s)]],  list(ss$transect, ss$species), sum)
+    bb <- tapply(ss[[paste0("ba_", s)]], list(ss$transect, ss$species), sum)
+    nn[is.na(nn)] <- 0; bb[is.na(bb)] <- 0
+    iv <- 50 * (nn / rowSums(nn) + bb / rowSums(bb))
+    g <- clus[colnames(iv)]
+    m <- t(apply(iv, 1, function(r) tapply(r, factor(g, levels = seq_len(k_species_clusters)), sum)))
+    data.frame(transect = rownames(iv), survey = s, m, check.names = FALSE)
+  }))
+  out$transect <- factor(out$transect, levels = lev); out
+}
+log_ratio_change <- function(ivt) {
+  k <- as.character(k_species_clusters)
+  lr <- with(ivt, log((`1` + 0.5) / (get(k) + 0.5)))   # +0.5 IV avoids log(0)
+  w <- tapply(lr, list(ivt$transect, ivt$survey), sum)
+  setNames(w[, "t2"] - w[, "t1"], rownames(w))[lev]
+}
+iv_obs <- iv_cluster(seg_sp, sp_cluster)
+lrc_obs <- log_ratio_change(iv_obs)
+boot_rows <- function(ss, block) {
+  unlist(lapply(split(seq_len(nrow(ss)), ss$transect), function(ii) {
+    segs <- sort(unique(ss$seg[ii])); n <- length(segs); k <- min(block, n)
+    st <- sample.int(n - k + 1, ceiling(n / k), replace = TRUE)
+    pick <- head(unlist(lapply(st, function(s) segs[s:(s + k - 1)])), n)
+    unlist(lapply(pick, function(g) ii[ss$seg[ii] == g]))
+  }))
+}
+lrc_boot <- replicate(n_boot_iv, log_ratio_change(iv_cluster(seg_sp[boot_rows(seg_sp, block_len), ], sp_cluster)))
+lrc_perm <- replicate(n_perm_iv, {
+  cp <- setNames(sample(sp_cluster), names(sp_cluster)); log_ratio_change(iv_cluster(seg_sp, cp))
+})
+iv_ratio_test <- data.frame(
+  transect = lev, change_log_ratio = lrc_obs,
+  pct_change_ratio = 100 * (exp(lrc_obs) - 1),
+  lo95 = apply(lrc_boot, 1, quantile, .025, na.rm = TRUE),
+  hi95 = apply(lrc_boot, 1, quantile, .975, na.rm = TRUE),
+  p_perm_decline = (rowSums(lrc_perm <= lrc_obs, na.rm = TRUE) + 1) / (n_perm_iv + 1),
+  row.names = NULL)
+results$iv_cluster <- iv_obs; results$iv_ratio_test <- iv_ratio_test
+cat("\n[Stage 6f] Cluster importance values (manuscript Fig. 7) by transect and survey:\n")
+print(iv_obs, digits = 3, row.names = FALSE)
+cat("[Stage 6f] Change in log Riverine:Tidal IV ratio, t2 - t1 (95% block-bootstrap CI;",
+    "p = share of random same-size species groupings with an equal or larger decline):\n")
+print(iv_ratio_test, digits = 3, row.names = FALSE)
+
 ## =============================================================================
 ## STAGE 7. SENSITIVITY ANALYSES
 ## =============================================================================
@@ -793,13 +1021,6 @@ print(results$sens_mort, digits = 3, row.names = FALSE)
 
 ## 7c. Tolerance-score uncertainty: draw each species' scores within its
 ##     plausible range and refit the mortality model.
-draw_traits <- function(tt) {
-  for (v in c("shade", "flood", "salinity")) {
-    lo <- tt[[paste0(v, "_min")]]; hi <- tt[[paste0(v, "_max")]]
-    tt[[v]] <- lo + vapply(hi - lo, function(w) sample.int(w + 1, 1) - 1L, integer(1))
-  }
-  tt
-}
 trait_draws <- do.call(rbind, lapply(seq_len(n_trait_draws), function(i) {
   sl <- tryCatch(filter_slopes(fit_mort(make_mort_data(tr_main, draw_traits(dat$traits), pool))),
                  error = function(e) NULL)
@@ -813,6 +1034,46 @@ trait_robust <- trait_draws |>
 results$trait_robust <- trait_robust
 cat("\n[Stage 7c] Mortality slopes across tolerance-score draws (", n_trait_draws, "draws):\n")
 print(as.data.frame(trait_robust), digits = 3, row.names = FALSE)
+
+## 7e. Leave-one-species-out. Because the salinity axis rests on very few
+##     species (Stage 3c), one widespread salt-tolerant species could produce
+##     every "salinity" result by itself, for reasons unrelated to salinity
+##     (e.g. a long-lived canopy dominant gaining through post-logging
+##     succession). Each species is dropped in turn and the key statistics are
+##     recomputed. Species are taken in order of salinity leverage (t1 basal
+##     area x distance of its salinity score from the pool mean); QUICK runs
+##     refit only the top few. A conclusion that disappears when one species
+##     is dropped should be reported as a statement about that species.
+lev_sal <- sort(ba_pool * abs(Tr[, "salinity"] - mean(Tr[, "salinity"])), decreasing = TRUE)
+jack_sp <- head(names(lev_sal), min(length(pool), n_jack_sp))
+jack_stats <- function(trx, segx, clus, pl) {
+  m <- tryCatch(fit_mort(make_mort_data(trx, dat$traits, pl)), error = function(e) NULL)
+  sl <- if (is.null(m)) NULL else tryCatch(filter_slopes(m), error = function(e) NULL)
+  cmx <- comm_matrix(community_long(trx), "segment", "ba", pl)
+  cw <- data.frame(cmx$meta[, c("unit", "transect", "survey")], sal = as.vector(cmx$P %*% Tr[pl, "salinity"]))
+  dd <- cw |> pivot_wider(id_cols = c(unit, transect), names_from = survey, values_from = sal) |>
+    filter(!is.na(t1), !is.na(t2)) |> mutate(d = t2 - t1)
+  ds <- tapply(dd$d, dd$transect, mean)
+  lr <- log_ratio_change(iv_cluster(segx, clus))
+  c(mort_sal_coast_minus_upstream = if (is.null(sl)) NA else sal_coast(sl),
+    mort_converged = !is.null(m) && isTRUE(m$sdr$pdHess),
+    dsal_lower_minus_upper = unname(ds["Lower"] - ds["Upper"]),
+    dsal_upper = unname(ds["Upper"]),
+    logratio_change_upper = unname(lr["Upper"]), logratio_change_lower = unname(lr["Lower"]))
+}
+jack <- do.call(rbind, c(
+  list(data.frame(dropped = "(none)", salinity_score = NA, ba_share = NA,
+                  t(jack_stats(tr_main, seg_sp, sp_cluster, pool)))),
+  lapply(jack_sp, function(sp) {
+    pl <- setdiff(pool, sp)
+    data.frame(dropped = sp, salinity_score = Tr[sp, "salinity"], ba_share = ba_pool[sp] / sum(ba_pool),
+               t(jack_stats(tr_main[tr_main$species != sp, ], seg_sp[seg_sp$species != sp, ],
+                            sp_cluster[pl], pl)))
+  })))
+rownames(jack) <- NULL
+results$jackknife_species <- jack
+cat("\n[Stage 7e] Leave-one-species-out (first row = all species; others in order of salinity leverage):\n")
+print(jack, digits = 3, row.names = FALSE)
 
 ## 7d. Segment length: re-run the composition-based tests at 20 and 50 m.
 sens_seg <- do.call(rbind, lapply(c(20, 50), function(L) {
@@ -861,6 +1122,19 @@ p3 <- ggplot(delta, aes(salinity_t1, shade_t1)) +
        colour = NULL, title = "Stage 6: segment trajectories t1 -> t2 (Panel B pathways)")
 ggsave(file.path(out_dir, "fig_stage6_trajectories.png"), p3, width = 6, height = 4.5, dpi = 200)
 
+p4 <- iv_ratio_test |>
+  mutate(rkm = transects$rkm[match(transect, transects$transect)]) |>
+  ggplot(aes(rkm, change_log_ratio)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_pointrange(aes(ymin = lo95, ymax = hi95)) +
+  geom_text(aes(label = sprintf("%s\nperm p = %.2f", transect, p_perm_decline)),
+            nudge_x = 2.5, hjust = 0, size = 3) +
+  scale_x_continuous(limits = c(0, 52)) +
+  labs(x = "Distance from river mouth (rkm)",
+       y = "Change in log Riverine:Tidal IV ratio (t2 - t1)",
+       title = "Stage 6f: cluster IV ratio change with 95% block-bootstrap CI")
+ggsave(file.path(out_dir, "fig_stage6f_iv_ratio.png"), p4, width = 6, height = 4.5, dpi = 200)
+
 ## =============================================================================
 ## SAVE
 ## =============================================================================
@@ -881,12 +1155,19 @@ cat("\nDone. Tables, figures and cff_results.rds written to", normalizePath(out_
 ##   Stage 2  no detectable change in flooding or salinity exposure between
 ##            windows -> Panel B arrows lack a driver.
 ##   Stage 3  flood tolerance shows little variation -> flooding is a pool-level
-##            pre-filter, not a filter acting along the continuum.
+##            pre-filter, not a filter acting along the continuum (3a, 3c);
+##            species clusters no more structured than independent shuffles,
+##            or unstable under score draws (3d) -> "three tolerance
+##            assemblages" is an artefact of clustering tied ordinal scores.
 ##   Stage 4  salinity CWM SES not elevated at Lower, or not rising over time.
 ##   Stage 5  tolerance x transect interactions null or reversed (e.g., the sal_c
 ##            mortality slope not more negative at the coast).
 ##   Stage 6  BIC prefers 1-2 assemblages; or segment shifts not toward higher
-##            salinity tolerance.
+##            salinity tolerance; or Upper shifts as much as Lower (6e
+##            negative control); or the Riverine:Tidal IV decline is no larger
+##            than for random species groupings (6f).
+##   Stage 7  a salinity result vanishes when one species is dropped (7e) ->
+##            report it as that species' dynamics, not as a filter.
 ## What these analyses cannot do:
 ##   - separate gradual change from Hurricane Hermine (2016), with two surveys;
 ##   - locate a continuous threshold or boundary from three sites;
