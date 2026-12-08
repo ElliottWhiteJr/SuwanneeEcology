@@ -16,7 +16,8 @@
 ##  Outputs (data/):
 ##    transect_blocks.csv     one row per block (marker interval): transect,
 ##                            block_id, block, marker_from, marker_to, from_m,
-##                            to_m, length_m, belt_width_m, area_ha, z_mean_m,
+##                            to_m, length_m, area_ha, belt_width_m (mean over the
+##                            block), belt (description), z_mean_m,
 ##                            z_min_m, z_max_m, z_sd_m, n_stems_t1, n_stems_t2
 ##    tree_geometry.csv       tree_id, block_id, z_ground_m (profile elevation at
 ##                            the stem; NA where the position is unknown)
@@ -26,13 +27,37 @@
 ##  sampled stretch: Upper was sampled from 140 m onward only, so the line before
 ##  140 m is dropped and the 140-150.5 m stub joins the 150.5-200 m block (marker
 ##  69 -> 71). Where the line continues past the last marker (Upper: marker 94
-##  at 1003.7 m, line 1009.0 m) the tail joins the last block. Distances: from the upland end at Upper and
+##  at 1003.7 m, line 1009.0 m) the tail joins the last block.
+##  Belt width varies along Upper: 10 m (5 m each side) at 5.3-413 m and
+##  825.6-902.2 m; 5 m on the west side only at 413-825.6 m and 902.2-1003.7 m.
+##  Block area integrates the belt width, so a block that spans a change in
+##  width gets the matching mixed area. The belt ends at marker 94 (1003.7 m). Distances: from the upland end at Upper and
 ##  Middle, from the riverbank at Lower (as in the report). Elevations: m NGVD29.
 ## =============================================================================
 
 geom <- data.frame(transect = c("Upper", "Middle", "Lower"), site = c("MS", "TK", "LK"),
-                   length_m = c(1009.0, 411.9, 145.5), belt_width_m = c(10, 5, 10),
+                   length_m = c(1009.0, 411.9, 145.5),
                    sampled_from_m = c(140, 0, 0))   # Upper: trees sampled from 140 m onward only
+
+## Sampled belt along each line (field notes). width_m = total width; sides =
+## "both" (half each side of the line) or "W" (west side only).
+belt <- data.frame(
+  transect = c("Upper", "Upper", "Upper", "Upper", "Middle", "Lower"),
+  from_m   = c(5.3,   413.0, 825.6, 902.2,  0.0,   0.0),
+  to_m     = c(413.0, 825.6, 902.2, 1003.7, 411.9, 145.5),
+  width_m  = c(10,    5,     10,    5,      5,     10),
+  sides    = c("both", "W",  "both", "W",   "W",   "both"))
+## sampled area (m2) between a and b: overlap of [a, b] with each belt stretch,
+## clipped to the sampled start
+belt_area <- function(t, a, b) {
+  k <- belt[belt$transect == t, ]
+  a <- max(a, geom$sampled_from_m[geom$transect == t])
+  sum(pmax(0, pmin(b, k$to_m) - pmax(a, k$from_m)) * k$width_m)
+}
+belt_desc <- function(t, a, b) {
+  k <- belt[belt$transect == t, ]; k <- k[pmin(b, k$to_m) > pmax(a, k$from_m), ]
+  paste(sprintf("%g m %s", k$width_m, ifelse(k$sides == "both", "both sides", "west side")), collapse = " + ")
+}
 
 mk <- read.csv(file.path("data", "transect_markers.csv"))
 el <- read.csv(file.path("data", "transect_elevation.csv"))
@@ -59,8 +84,10 @@ blocks <- do.call(rbind, lapply(seq_len(nrow(geom)), function(i) {
   zs <- lapply(seq_len(n), function(k) z_at(g$transect, seq(from[k], to[k], length.out = 101)))
   data.frame(transect = g$transect, block_id = sprintf("%s_B%02d", g$site, seq_len(n)), block = seq_len(n),
              marker_from = mf, marker_to = mt,
-             from_m = from, to_m = to, length_m = to - from, belt_width_m = g$belt_width_m,
-             area_ha = (to - from) * g$belt_width_m / 1e4,
+             from_m = from, to_m = to, length_m = to - from,
+             area_ha = mapply(belt_area, g$transect, from, to) / 1e4,
+             belt_width_m = mapply(belt_area, g$transect, from, to) / (to - from),
+             belt = mapply(belt_desc, g$transect, from, to),
              z_mean_m = sapply(zs, mean), z_min_m = sapply(zs, min),
              z_max_m = sapply(zs, max), z_sd_m = sapply(zs, sd))
 }))
@@ -75,9 +102,13 @@ tr$block_id <- NA_character_
 for (t in geom$transect) { s <- tr$transect == t; tr$block_id[s] <- assign_block(t, tr$dist_m[s]) }
 tr$z_ground_m <- NA_real_
 for (t in geom$transect) { s <- tr$transect == t & !is.na(tr$dist_m); tr$z_ground_m[s] <- z_at(t, tr$dist_m[s]) }
+belt_end <- tapply(belt$to_m, belt$transect, max)
 out_of_line <- with(tr, !is.na(dist_m) & (dist_m < geom$sampled_from_m[match(transect, geom$transect)] |
-                                           dist_m > geom$length_m[match(transect, geom$transect)]))
-if (any(out_of_line)) warning(sum(out_of_line), " stems lie outside the sampled stretch of their transect")
+                                           dist_m > belt_end[transect]))
+if (any(out_of_line)) {
+  warning(sum(out_of_line), " stems lie outside the sampled belt of their transect (kept in the nearest block)")
+  print(tr[out_of_line, c("tree_id", "transect", "species", "dist_m", "status")], row.names = FALSE)
+}
 
 t1 <- tr$status != "recruit"; t2 <- tr$status %in% c("survivor", "recruit")
 blocks$n_stems_t1 <- as.integer(table(factor(tr$block_id[t1], blocks$block_id)))
