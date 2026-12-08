@@ -1,0 +1,93 @@
+## =============================================================================
+##  FETCH data/gage_daily.csv FROM USGS AND NOAA (public records)
+## -----------------------------------------------------------------------------
+##  Run from the project root:  Rscript R/fetch_gage_data.R
+##  Needs network access to waterservices.usgs.gov and
+##  api.tidesandcurrents.noaa.gov. Raw downloads are cached in data/raw_gage/.
+##
+##  Output columns (one row per day, 1990-01-01 to 2018-12-31):
+##    date
+##    Q_cms        Wilcox (USGS 02323500) daily mean discharge, ft3/s x 0.0283168
+##    sal_gr_ppt   Gopher River (USGS 02323592) daily mean salinity (00480),
+##                 mean of the top and bottom sensors where both report;
+##                 NA outside the 1999-06-24 to 2015-09-29 record
+##    sal_gr_n     number of sensors in sal_gr_ppt (0, 1, 2)
+##    sc_gr_uScm   Gopher River daily mean specific conductance (00095, uS/cm at
+##                 25 C), mean of top and bottom; this record continues past
+##                 2015 and overlaps the transect wells
+##    sl_cm        Cedar Key (NOAA 8727520) daily mean of hourly water level,
+##                 cm relative to MSL (current tidal datum epoch); days with
+##                 fewer than 20 hourly values are NA
+##    sl_n_hours   hourly values behind sl_cm
+## =============================================================================
+
+start <- as.Date("1990-01-01"); end <- as.Date("2018-12-31")
+raw_dir <- file.path("data", "raw_gage"); dir.create(raw_dir, showWarnings = FALSE, recursive = TRUE)
+
+fetch <- function(url, file) {
+  path <- file.path(raw_dir, file)
+  if (!file.exists(path) || file.size(path) < 100) {
+    for (k in 1:4) {
+      ok <- tryCatch({ download.file(url, path, quiet = TRUE, method = "libcurl"); TRUE },
+                     error = function(e) FALSE)
+      if (ok && file.size(path) > 100) break
+      Sys.sleep(2^k)
+    }
+  }
+  path
+}
+
+## ---- USGS daily values (RDB format) ----------------------------------------
+usgs_dv <- function(site, parm) {
+  url <- sprintf(paste0("https://waterservices.usgs.gov/nwis/dv/?format=rdb&sites=%s",
+                        "&parameterCd=%s&statCd=00003&startDT=%s&endDT=%s&siteStatus=all"),
+                 site, parm, start, end)
+  lines <- readLines(fetch(url, sprintf("usgs_%s_%s.rdb", site, parm)), warn = FALSE)
+  lines <- lines[!startsWith(lines, "#")]
+  if (length(lines) < 3) return(NULL)
+  d <- read.delim(text = paste(lines[-2], collapse = "\n"), colClasses = "character")
+  vcols <- grep(paste0("_", parm, "_00003$"), names(d), value = TRUE)   # one column per sensor
+  out <- data.frame(date = as.Date(d$datetime))
+  for (v in vcols) out[[v]] <- suppressWarnings(as.numeric(d[[v]]))   # qualifiers like "Ice" -> NA
+  out
+}
+sensor_mean <- function(d) {
+  v <- as.matrix(d[, -1, drop = FALSE])
+  data.frame(date = d$date, value = ifelse(rowSums(!is.na(v)) > 0, rowMeans(v, na.rm = TRUE), NA),
+             n = rowSums(!is.na(v)))
+}
+
+q   <- usgs_dv("02323500", "00060")
+sal <- sensor_mean(usgs_dv("02323592", "00480"))
+sc  <- sensor_mean(usgs_dv("02323592", "00095"))
+stopifnot(ncol(q) == 2)
+
+## ---- NOAA hourly heights, one request per year -------------------------------
+noaa_year <- function(y) {
+  url <- sprintf(paste0("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=hourly_height",
+                        "&station=8727520&begin_date=%d0101&end_date=%d1231&datum=MSL&units=metric",
+                        "&time_zone=lst&format=csv&application=cff_analysis"), y, y)
+  d <- read.csv(fetch(url, sprintf("noaa_8727520_%d.csv", y)), strip.white = TRUE, check.names = FALSE)
+  if (!"Water Level" %in% names(d)) return(NULL)
+  data.frame(date = as.Date(substr(d[["Date Time"]], 1, 10)), wl_m = suppressWarnings(as.numeric(d[["Water Level"]])))
+}
+hh <- do.call(rbind, lapply(as.integer(format(start, "%Y")):as.integer(format(end, "%Y")), noaa_year))
+sl <- aggregate(wl_m ~ date, hh, function(x) c(mean = mean(x), n = length(x)))
+sl <- data.frame(date = sl$date, sl_cm = 100 * sl$wl_m[, "mean"], sl_n_hours = sl$wl_m[, "n"])
+sl$sl_cm[sl$sl_n_hours < 20] <- NA
+
+## ---- assemble -----------------------------------------------------------------
+g <- data.frame(date = seq(start, end, by = "day"))
+g$Q_cms      <- q[[2]][match(g$date, q$date)] * 0.0283168
+g$sal_gr_ppt <- sal$value[match(g$date, sal$date)]
+g$sal_gr_n   <- ifelse(is.na(g$sal_gr_ppt), 0L, sal$n[match(g$date, sal$date)])
+g$sc_gr_uScm <- sc$value[match(g$date, sc$date)]
+g$sl_cm      <- sl$sl_cm[match(g$date, sl$date)]
+g$sl_n_hours <- sl$sl_n_hours[match(g$date, sl$date)]
+write.csv(g, file.path("data", "gage_daily.csv"), row.names = FALSE)
+
+cat("Wrote data/gage_daily.csv:", nrow(g), "days\n")
+cov <- function(x) sprintf("%d days (%.0f%%), %s to %s", sum(!is.na(x)), 100 * mean(!is.na(x)),
+                           format(min(g$date[!is.na(x)])), format(max(g$date[!is.na(x)])))
+for (v in c("Q_cms", "sal_gr_ppt", "sc_gr_uScm", "sl_cm")) cat(sprintf("  %-11s %s\n", v, cov(g[[v]])))
+print(summary(g[, c("Q_cms", "sal_gr_ppt", "sc_gr_uScm", "sl_cm")]))

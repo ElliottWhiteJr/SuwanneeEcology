@@ -94,8 +94,8 @@ transects <- data.frame(
   rkm      = c(42, 20, 5),
   length_m = c(1009, 411, 145.5),
   belt_width_m = c(10, 5, 10),   # Middle: 5 m, west side only
-  t1_year  = c(1996, 1996, 1996),
-  t2_year  = c(2019, 2017, 2017)
+  t1_year  = c(1996, 1996, 1996),   # EDIT: original-survey year per transect (1995-1997)
+  t2_year  = c(2017, 2019, 2017)    # resurvey: Upper 2017, Middle 2019, Lower 2017 (confirmed)
 )
 transects$interval_yr <- transects$t2_year - transects$t1_year
 years_confirmed <- FALSE   # EDIT: set TRUE once the years above are the real ones
@@ -122,7 +122,8 @@ if (!years_confirmed)
 ##   date, Q_cms (Wilcox discharge), sal_gr_ppt (Gopher River salinity, NA
 ##   outside its record), sl_cm (Cedar Key water level anomaly)
 ## wells_daily.csv
-##   date, transect, ec_uScm (daily mean groundwater conductivity)
+##   date, transect, sal_ppt (daily mean groundwater salinity, ppt; mean of the
+##   two wells at opposite ends of the transect, see R/build_wells_csv.R)
 ## -----------------------------------------------------------------------------
 
 ## -----------------------------------------------------------------------------
@@ -219,9 +220,9 @@ simulate_cff <- function(transects, scenario = c("salinity", "succession")) {
   wu <- dates >= as.Date("2017-05-01") & dates <= as.Date("2018-07-31")
   wells <- rbind(
     data.frame(date = dates[wl], transect = "Lower",
-               ec_uScm = 1400 - 350 * (logQ[wl] - 5.5) + 10 * sl[wl] + ar(sum(wl), 120, 0.9)),
+               sal_ppt = 0.86 - 0.2 * (logQ[wl] - 5.5) + 0.006 * sl[wl] + ar(sum(wl), 0.07, 0.9)),
     data.frame(date = dates[wu], transect = "Upper",
-               ec_uScm = 650 - 60 * (logQ[wu] - 5.5) + ar(sum(wu), 30, 0.9)))
+               sal_ppt = 0.47 - 0.03 * (logQ[wu] - 5.5) + ar(sum(wu), 0.02, 0.9)))
   list(trees = trees, traits = traits, hydro = hydro, gage = gage, wells = wells)
 }
 
@@ -470,9 +471,9 @@ cat(sprintf("\n[Stage 2c] River salinity model R2 = %.2f; %.1f%% of hindcast day
 gw_models <- list()
 for (t in unique(dat$wells$transect)) {
   w <- merge(dat$wells[dat$wells$transect == t, ], g[, c("date", "logQ30", "sl_cm")], by = "date")
-  gw_models[[t]] <- lm(ec_uScm ~ logQ30 + sl_cm, data = w)
-  g[[paste0("gw_ec_index_", t)]] <- predict(gw_models[[t]], newdata = g)
-  cat(sprintf("[Stage 2c] Groundwater EC model, %s: R2 = %.2f (n days = %d)\n",
+  gw_models[[t]] <- lm(sal_ppt ~ logQ30 + sl_cm, data = w)
+  g[[paste0("gw_sal_index_", t)]] <- predict(gw_models[[t]], newdata = g)
+  cat(sprintf("[Stage 2c] Groundwater salinity model, %s: R2 = %.2f (n days = %d)\n",
               t, summary(gw_models[[t]])$r.squared, nrow(w)))
 }
 ## The Middle transect has no wells, so it has no groundwater index. Say so in
@@ -481,7 +482,7 @@ for (t in unique(dat$wells$transect)) {
 sal_annual <- g |>
   mutate(year = as.integer(format(date, "%Y"))) |>
   group_by(year) |>
-  summarise(across(c(river_sal_index, starts_with("gw_ec_index")), ~ mean(.x, na.rm = TRUE)))
+  summarise(across(c(river_sal_index, starts_with("gw_sal_index")), ~ mean(.x, na.rm = TRUE)))
 sal_trends <- sal_annual |>
   pivot_longer(-year, names_to = "index") |>
   group_by(index) |>

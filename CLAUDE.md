@@ -32,7 +32,7 @@ Survey and environmental data:
 
 - **Belt transects:** 10 m wide (5 m each side of the centre line) at Upper and Lower; Middle (Turkey Island) was sampled on the west side only, 5 m wide (`belt_width_m` in `transects`). Stems are mapped by distance along the line; side is recorded only at Middle.
 - **Size threshold:** stems ≥10 cm DBH and ≥3 m tall. Multi-stemmed trees were excluded in the manuscript.
-- **Surveys:** original survey 1995–1997 (t1), resurvey 2017 or 2019 (t2). The exact year per transect must be filled in.
+- **Surveys:** original survey 1995–1997 (t1; exact year per transect still to be filled in), resurvey 2017 at Upper and Lower and 2019 at Middle (t2).
 - **Tree fates:** survivor, dead, or recruit (ingrowth past 10 cm). Trees that could not be relocated were scored dead.
 - **Species and tolerances:** 30 species, each with literature-derived ordinal tolerance scores: shade and flood on 1–3, salinity on 1–4. Flood is nearly invariant (one intolerant species) and salinity is skewed (only three species score above "low", one "high"), so these axes rest on very few species.
 - **Hydrology:** daily hindcast water levels for 1990–2018, from regressions of well levels on river gage stage.
@@ -94,9 +94,11 @@ Rscript R/cff_tolerance_filter_workflow.R
 
 **`hydro_daily.csv`** — `date`, `transect`, `wl_cm` (relative to the ground surface), `wl_se` (prediction SE).
 
-**`gage_daily.csv`** — `date`, `Q_cms` (Wilcox discharge), `sal_gr_ppt` (Gopher River salinity, NA outside its record), `sl_cm` (Cedar Key water level anomaly).
+**`gage_daily.csv`** — `date`, `Q_cms` (Wilcox discharge), `sal_gr_ppt` (Gopher River salinity, NA outside its record), `sl_cm` (Cedar Key water level anomaly). Built by `Rscript R/fetch_gage_data.R` from USGS 02323500 (discharge), USGS 02323592 (salinity 00480 and specific conductance 00095, mean of top and bottom sensors) and NOAA 8727520 (daily mean of hourly heights, MSL datum). Needs network access to `waterservices.usgs.gov` and `api.tidesandcurrents.noaa.gov` (the SuwanneeEcology cloud environment allows both); raw downloads are cached in `data/raw_gage/`.
 
-**`wells_daily.csv`** — `date`, `transect`, `ec_uScm` (daily mean groundwater conductivity).
+**`wells_daily.csv`** — `date`, `transect`, `sal_ppt` (daily mean groundwater salinity in ppt, mean of the two wells at opposite ends of the transect; days with only one well are dropped). Built by `Rscript R/build_wells_csv.R` from `data/Salinity.csv`. Lower: 2016-07-12 to 2018-07-17; Upper: 2017-05-18 to 2018-07-17.
+
+**`traits.csv`** in `data/` is currently encoded from the manuscript's Supp. Tables 2–3 (shade/flood: intolerant 1, intermediate 2, tolerant 3; salinity: none 1, low 2, medium 3, high 4), with min = max until source disagreements are entered. *Juniperus* is coded `junsil` to match the tree data.
 
 The script runs integrity checks with `stopifnot` right after loading. Keep those checks.
 
@@ -143,7 +145,7 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 
 ## TODO (next steps)
 
-1. Fill in the actual t1 / t2 survey years per transect in the `transects` table, then set `years_confirmed <- TRUE`.
+1. Fill in the original-survey (t1) year per transect in the `transects` table, then set `years_confirmed <- TRUE`.
 2. Replace `hindcast_ar1` with the lag-1 residual autocorrelation from the well-vs-stage regressions.
 3. Export the real data to the CSV formats above. Build the tolerance min/max ranges from source disagreements.
 4. Run on the real data. Add residual diagnostics (DHARMa) for the glmmTMB models.
