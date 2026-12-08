@@ -8,6 +8,7 @@
 ##  Output columns (one row per day, 1990-01-01 to 2018-12-31):
 ##    date
 ##    Q_cms        Wilcox (USGS 02323500) daily mean discharge, ft3/s x 0.0283168
+##    stage_wr_cm  Wilcox daily mean gage height (00065), ft x 30.48 (gage datum)
 ##    sal_gr_ppt   Gopher River (USGS 02323592) daily mean salinity (00480),
 ##                 mean of the top and bottom sensors where both report;
 ##                 NA outside the 1999-06-24 to 2015-09-29 record
@@ -58,6 +59,7 @@ sensor_mean <- function(d) {
 }
 
 q   <- usgs_dv("02323500", "00060")
+st  <- usgs_dv("02323500", "00065")
 sal <- sensor_mean(usgs_dv("02323592", "00480"))
 sc  <- sensor_mean(usgs_dv("02323592", "00095"))
 stopifnot(ncol(q) == 2)
@@ -79,6 +81,7 @@ sl$sl_cm[sl$sl_n_hours < 20] <- NA
 ## ---- assemble -----------------------------------------------------------------
 g <- data.frame(date = seq(start, end, by = "day"))
 g$Q_cms      <- q[[2]][match(g$date, q$date)] * 0.0283168
+g$stage_wr_cm <- st[[2]][match(g$date, st$date)] * 30.48
 g$sal_gr_ppt <- sal$value[match(g$date, sal$date)]
 g$sal_gr_n   <- ifelse(is.na(g$sal_gr_ppt), 0L, sal$n[match(g$date, sal$date)])
 g$sc_gr_uScm <- sc$value[match(g$date, sc$date)]
@@ -89,5 +92,5 @@ write.csv(g, file.path("data", "gage_daily.csv"), row.names = FALSE)
 cat("Wrote data/gage_daily.csv:", nrow(g), "days\n")
 cov <- function(x) sprintf("%d days (%.0f%%), %s to %s", sum(!is.na(x)), 100 * mean(!is.na(x)),
                            format(min(g$date[!is.na(x)])), format(max(g$date[!is.na(x)])))
-for (v in c("Q_cms", "sal_gr_ppt", "sc_gr_uScm", "sl_cm")) cat(sprintf("  %-11s %s\n", v, cov(g[[v]])))
+for (v in c("Q_cms", "stage_wr_cm", "sal_gr_ppt", "sc_gr_uScm", "sl_cm")) cat(sprintf("  %-11s %s\n", v, cov(g[[v]])))
 print(summary(g[, c("Q_cms", "sal_gr_ppt", "sc_gr_uScm", "sl_cm")]))

@@ -32,10 +32,10 @@ Survey and environmental data:
 
 - **Belt transects:** 10 m wide (5 m each side of the centre line) at Upper and Lower; Middle (Turkey Island) was sampled on the west side only, 5 m wide (`belt_width_m` in `transects`). Stems are mapped by distance along the line; side is recorded only at Middle.
 - **Size threshold:** stems ≥10 cm DBH and ≥3 m tall. Multi-stemmed trees were excluded in the manuscript.
-- **Surveys:** original survey 1995–1997 (t1; exact year per transect still to be filled in), resurvey 2017 at Upper and Lower and 2019 at Middle (t2).
+- **Surveys:** original survey 1996 at all three transects (t1); resurvey 2017 at Upper and Lower, 2019 at Middle (t2).
 - **Tree fates:** survivor, dead, or recruit (ingrowth past 10 cm). Trees that could not be relocated were scored dead.
 - **Species and tolerances:** 30 species, each with literature-derived ordinal tolerance scores: shade and flood on 1–3, salinity on 1–4. Flood is nearly invariant (one intolerant species) and salinity is skewed (only three species score above "low", one "high"), so these axes rest on very few species.
-- **Hydrology:** daily hindcast water levels for 1990–2018, from regressions of well levels on river gage stage.
+- **Hydrology:** daily hindcast water levels for 1990–2018 (`R/build_hydro_csv.R`): Upper from a quadratic in Wilcox stage; Lower from a quadratic in Wilcox stage plus detrended Cedar Key daily water level, with local sea level rise (2.13 ± 0.18 mm/yr) added explicitly. Middle has no wells and no hindcast. Cedar Key rose ~4 mm/yr over 1990–2018; `CFF_SLR_CM_YR=0.405` gives that sensitivity.
 - **River gages:** discharge at Wilcox. Salinity at Gopher River covers 1999–2015 and at West Pass 1995–2000, so the two records don't overlap.
 - **Sea level:** the Cedar Key tide gage (NOAA station 8727520) supplies the sea level anomaly.
 
@@ -61,7 +61,7 @@ CFF_QUICK=TRUE CFF_SCENARIO=succession CFF_OUT=cff_outputs/succession Rscript R/
 Rscript R/cff_tolerance_filter_workflow.R
 ```
 
-- **Real data:** set `SIMULATE <- FALSE` in section 0 and place the CSVs in `data/`.
+- **Real data:** `CFF_SIMULATE=FALSE Rscript R/cff_tolerance_filter_workflow.R` (or set `SIMULATE` in section 0), with the CSVs in `data/`. Build them first: `R/build_trees_csv.R`, `R/fetch_gage_data.R`, `R/build_wells_csv.R`, `R/build_hydro_csv.R`.
 - **Required packages:** dplyr, tidyr, ggplot2, glmmTMB, emmeans, mclust (plus readxl for `R/build_trees_csv.R`; DHARMa optional).
 - **Tested environment:** R 4.3.3, dplyr 1.1.4, glmmTMB 1.1.8, emmeans 1.10.0.
 - **Written out in base R, no package needed:** beta-diversity partitioning, Mann–Kendall/Sen trend tests, trait null models, and the maximum-entropy (CATS) model. This keeps every step visible. Don't swap in betapart, modifiedmk, or FD without checking that the results match.
@@ -92,7 +92,9 @@ Rscript R/cff_tolerance_filter_workflow.R
 | `shade`, `flood`, `salinity` | ordinal tolerance scores (integers within 1–4; currently 1–3 for shade and flood) |
 | `shade_min`, `shade_max`, `flood_min`, `flood_max`, `salinity_min`, `salinity_max` | plausible score range where sources disagree |
 
-**`hydro_daily.csv`** — `date`, `transect`, `wl_cm` (relative to the ground surface), `wl_se` (prediction SE).
+**`hydro_daily.csv`** — `date`, `transect`, `wl_cm` (relative to the ground surface), `wl_se` (prediction SE), `wl_observed_cm` (well mean where observed). Built by `Rscript R/build_hydro_csv.R` from `data/Water.csv` (columns 1–7 only: Lower wells HL1/HL2, Upper wells MS1/MS2, and their means) and `data/gage_daily.csv`; also writes `data/hydro_model_summary.csv`, whose `lag1_resid_ar` the workflow reads as `hindcast_ar1` per transect.
+
+**`species_clusters.csv`** (optional) — `species`, `cluster` (1 = Riverine … 3 = Tidal), `label`: the published cluster memberships (Fig. X2). When present, Stages 6f and 7e use them instead of the algorithmic partition. HCPC on the current scores does **not** reproduce them (it gives 9/15/6 species; published 14/13/3; ARI 0.35).
 
 **`gage_daily.csv`** — `date`, `Q_cms` (Wilcox discharge), `sal_gr_ppt` (Gopher River salinity, NA outside its record), `sl_cm` (Cedar Key water level anomaly). Built by `Rscript R/fetch_gage_data.R` from USGS 02323500 (discharge), USGS 02323592 (salinity 00480 and specific conductance 00095, mean of top and bottom sensors) and NOAA 8727520 (daily mean of hourly heights, MSL datum). Needs network access to `waterservices.usgs.gov` and `api.tidesandcurrents.noaa.gov` (the SuwanneeEcology cloud environment allows both); raw downloads are cached in `data/raw_gage/`.
 
@@ -140,15 +142,15 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 - **Crowding covariate:** lateral position is approximated as ±2.5 m by side, because the survey records side, not offset; where side is NA, trees sit on the centre line. End-of-transect edge effects are not corrected.
 - **Maxent prior:** pooled across all communities, including the focal one, with a small epsilon so no observed species has zero prior. A leave-one-transect-out prior would be stricter (TODO).
 - **Simulated data:** two scenarios (`CFF_SCENARIO`). `salinity` plants a salinity filter strengthening toward the coast: expect a negative `sal_c` mortality slope that steepens Upper → Lower and a positive 6e contrast. `succession` plants no salinity filter; one dominant, high-salinity-score species (SP01) survives better everywhere: expect a null `sal_c` contrast, 6e near zero, and 7e showing that dropping SP01 removes the composition signal. The mixture model may pick fewer than 3 clusters; that shows the assemblage test can fail.
-- **Survey years:** `years_confirmed <- FALSE` in section 0 makes the script warn until the real years are entered.
+- **Survey years:** confirmed (t1 1996 everywhere; t2 2017 Upper/Lower, 2019 Middle), so `years_confirmed <- TRUE`. Mortality and recruitment use each transect's own interval.
+- **Hindcast AR(1):** `hindcast_ar1` defaults to 0.9 and, with real data, is read per transect from `data/hydro_model_summary.csv` (currently Upper 0.91, Lower 0.69).
 - **Species-cluster labels:** 1 = lowest mean salinity score ("Riverine"), k = highest ("Tidal"). The 6f ratio is cluster 1 : cluster k.
 
 ## TODO (next steps)
 
-1. Fill in the original-survey (t1) year per transect in the `transects` table, then set `years_confirmed <- TRUE`.
-2. Replace `hindcast_ar1` with the lag-1 residual autocorrelation from the well-vs-stage regressions.
-3. Export the real data to the CSV formats above. Build the tolerance min/max ranges from source disagreements.
-4. Run on the real data. Add residual diagnostics (DHARMa) for the glmmTMB models.
+1. Recruit positions (`data/recruit_positions.csv`) and tolerance-score ranges (min/max in `traits.csv`).
+2. A Middle hindcast needs transect elevation (or another calibration source).
+3. Full (non-quick) real-data run once inputs are settled. Add residual diagnostics (DHARMa) for the glmmTMB models.
 5. Optional: leave-one-transect-out maxent prior; transect-end edge correction for crowding; year-block bootstrap for the salinity bridge models.
 6. Consider splitting the single script into stage files under `R/` with a `run_all.R` driver once the analysis is stable.
 

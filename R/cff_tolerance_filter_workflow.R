@@ -52,7 +52,7 @@ suppressPackageStartupMessages({
 ## -----------------------------------------------------------------------------
 ## 0. SETTINGS
 ## -----------------------------------------------------------------------------
-SIMULATE <- TRUE
+SIMULATE <- as.logical(Sys.getenv("CFF_SIMULATE", "TRUE"))   # FALSE = read the real files in data/
 QUICK    <- as.logical(Sys.getenv("CFF_QUICK", "FALSE"))
 ## Which known answer the simulation plants (see simulate_cff): "salinity" or
 ## "succession". Ignored when SIMULATE is FALSE.
@@ -75,8 +75,15 @@ n_mc_hydro    <- if (QUICK) 20  else 200   # hindcast-uncertainty draws
 n_boot_clust  <- if (QUICK) 10  else 200   # block bootstrap for cluster number
 n_perm_change <- if (QUICK) 499 else 9999  # sign-flip permutations
 n_trait_draws <- if (QUICK) 4   else 50    # tolerance-score uncertainty draws
-hindcast_ar1  <- 0.9   # lag-1 autocorrelation of hindcast residuals.
-                       # EDIT: take this from the well-vs-river-stage regression.
+## Lag-1 autocorrelation of the hindcast regression residuals, per transect,
+## from data/hydro_model_summary.csv (written by R/build_hydro_csv.R); 0.9 is
+## the fallback when that file or a transect is missing.
+hindcast_ar1 <- c(Upper = 0.9, Middle = 0.9, Lower = 0.9)
+hs_file <- file.path(data_dir, "hydro_model_summary.csv")
+if (!SIMULATE && file.exists(hs_file)) {
+  hs <- read.csv(hs_file)
+  hindcast_ar1[hs$transect] <- hs$lag1_resid_ar
+}
 block_len     <- 3     # adjacent segments per block (spatial autocorrelation)
 n_boot_iv     <- if (QUICK) 99  else 999   # block bootstrap for cluster importance values
 n_perm_iv     <- if (QUICK) 199 else 1999  # cluster-label permutations for the IV ratio
@@ -94,11 +101,11 @@ transects <- data.frame(
   rkm      = c(42, 20, 5),
   length_m = c(1009, 411, 145.5),
   belt_width_m = c(10, 5, 10),   # Middle: 5 m, west side only
-  t1_year  = c(1996, 1996, 1996),   # EDIT: original-survey year per transect (1995-1997)
+  t1_year  = c(1996, 1996, 1996),   # original survey: 1996 at all three (confirmed)
   t2_year  = c(2017, 2019, 2017)    # resurvey: Upper 2017, Middle 2019, Lower 2017 (confirmed)
 )
 transects$interval_yr <- transects$t2_year - transects$t1_year
-years_confirmed <- FALSE   # EDIT: set TRUE once the years above are the real ones
+years_confirmed <- TRUE    # survey years above confirmed by the authors
 if (!years_confirmed)
   warning("Survey years in `transects` are placeholders; mortality and growth rates ",
           "scale with the interval. Fill them in before reporting results.")
@@ -397,14 +404,19 @@ window_dates <- function(t) {
        pre_t2 = c(end2 - round(365.25 * hydro_window_yr) + 1, end2))
 }
 
-flood_windows <- do.call(rbind, lapply(lev, function(t) {
+## Transects without a hindcast (Middle: no wells to calibrate one) are skipped
+## and reported.
+hydro_lev <- intersect(lev, unique(dat$hydro$transect))
+if (length(setdiff(lev, hydro_lev)))
+  cat("\n[Stage 2a] No hydrology hindcast for:", setdiff(lev, hydro_lev), "- flood metrics not computed there.\n")
+flood_windows <- do.call(rbind, lapply(hydro_lev, function(t) {
   h <- dat$hydro[dat$hydro$transect == t, ]; h <- h[order(h$date), ]
   wd <- window_dates(t)
   if (wd$pre_t1[1] < min(h$date))
     warning(t, ": pre-t1 window starts before the hindcast; it is truncated.")
   in_w <- lapply(wd, function(w) h$date >= w[1] & h$date <= w[2])
   draws <- replicate(n_mc_hydro, {
-    wl <- h$wl_cm + ar1_noise(nrow(h), mean(h$wl_se), hindcast_ar1)
+    wl <- h$wl_cm + ar1_noise(nrow(h), mean(h$wl_se), hindcast_ar1[[t]])
     m1 <- flood_metrics(wl[in_w$pre_t1], h$date[in_w$pre_t1])
     m2 <- flood_metrics(wl[in_w$pre_t2], h$date[in_w$pre_t2])
     c(m1, m2, m2 - m1)
@@ -571,6 +583,23 @@ adj_rand <- function(a, b) {
 }
 sc_main <- species_clusters(Tr, k_species_clusters)
 sp_cluster <- sc_main$cluster
+## Published cluster memberships, if supplied (data/species_clusters.csv:
+## species, cluster with 1 = Riverine ... k = Tidal). They are used for the
+## Stage 6f ratio and 7e, so those stages test the clusters the paper reports;
+## their agreement with the algorithmic partition is reported here.
+sc_file <- file.path(data_dir, "species_clusters.csv")
+cluster_source <- "algorithmic (PCA + Ward + k-means)"
+if (!SIMULATE && file.exists(sc_file)) {
+  pub <- read.csv(sc_file, stringsAsFactors = FALSE)
+  stopifnot(all(pool %in% pub$species), all(pub$cluster %in% seq_len(k_species_clusters)))
+  pub_cl <- setNames(as.integer(pub$cluster[match(pool, pub$species)]), pool)
+  cat(sprintf("\n[Stage 3d] Published clusters (%s): sizes %s; agreement with algorithmic partition ARI = %.2f\n",
+              sc_file, paste(table(factor(pub_cl, levels = seq_len(k_species_clusters))), collapse = "/"),
+              adj_rand(pub_cl, sp_cluster)))
+  results$published_vs_algorithmic_ari <- adj_rand(pub_cl, sp_cluster)
+  sp_cluster <- pub_cl; cluster_source <- "published (species_clusters.csv)"
+}
+cat("[Stage 3d] Clusters used in Stages 6f and 7e:", cluster_source, "\n")
 r2_null <- replicate(n_null, species_clusters(apply(Tr, 2, sample), k_species_clusters)$r2)
 tr_tab <- dat$traits[match(pool, dat$traits$species), ]
 ari_draws <- replicate(n_trait_draws, {
