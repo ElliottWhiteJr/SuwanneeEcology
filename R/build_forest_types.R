@@ -34,9 +34,13 @@
 ##    hardwood in the riverine reach (Darst footnotes 1-2). Magnolia virginiana
 ##    and Salix caroliniana are in no category; they count only toward total
 ##    basal area (Magnolia also in the lower tidal rules that name it).
-##  - Light reach classes (the framing used for the transects): Upper 0-414 m
-##    riverine (bottomland hardwood), 414-1009 m upper tidal; Middle and Lower
-##    lower tidal (Light et al. 2002 table 2; Darst 2003 table 1).
+##  - Light reach classes (the framing used for the transects) are taken per
+##    mapped segment (Light et al. 2002 Fig. 15): Upper's riverine bottomland
+##    hardwood is four segments, 5-210, 553-583, 818-923 and 940-1004 m (the
+##    upland edge, then levee and ridges near the river; ~414 m in all, the
+##    figure in Darst 2003 table 1), with upper tidal swamp between. Middle and
+##    Lower are lower tidal. Upper was sampled from 140 m by design, to leave
+##    out the upland forest.
 ## =============================================================================
 
 suppressPackageStartupMessages(library(stats))
@@ -243,7 +247,7 @@ w <- reshape(bl[, c("block_id", "transect", "from_m", "survey", "light_reach", "
 w <- w[order(match(w$transect, c("Upper", "Middle", "Lower")), w$from_m), ]
 w$rba_sw.t1 <- round(w$rba_sw.t1); w$rba_sw.t2 <- round(w$rba_sw.t2)
 print(w, row.names = FALSE)
-cat("\nTransects (Upper split at Light's 414 m):\n")
+cat("\nTransects (Upper split by Light's mapped reach segments):\n")
 print(ft[ft$level == "transect_part", c("block_id", "survey", "n_stems", "light_reach", "reach_darst", "forest_type", "forest_type_light_reach",
                                          "rba_sw", "rba_blh", "rba_ham", "dominant_pub", "dominant_alg")], row.names = FALSE, digits = 3)
 cat("\nFull river, 1996 (Light segments): Light reach vs dominant published cluster\n"); print(table(fr$light_reach, fr$dominant_pub))
