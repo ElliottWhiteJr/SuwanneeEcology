@@ -21,6 +21,11 @@
 ##    stage_gr_n   instantaneous readings behind stage_gr_cm
 ##    stage_gr_hi_cm, stage_gr_lo_cm  Gopher River daily maximum / minimum of the
 ##                 15-min gage height (cm, gage datum); NA where stage_gr_cm is NA
+##    stage_fb_cm, stage_fb_hi_cm, stage_fb_lo_cm  Suwannee River at Fowlers Bluff
+##                 (USGS 02323590, rkm 24.5) daily mean / max / min of 15-min gage
+##                 height (cm, gage datum unpublished), 2009-10 to 2016-09
+##    stage_ms_cm, stage_ms_hi_cm, stage_ms_lo_cm  the same for Suwannee River at
+##                 Manatee Springs (USGS 02323567, beside the Upper transect)
 ##    sal_wp_ppt   West Pass at Suwannee (USGS 291930083082800, ~0.7 km from the
 ##                 Lower transect) daily mean salinity (00480), mean of the
 ##                 sensors reporting; 1995-08-24 to 2000-10-24 (single sensor
@@ -98,6 +103,18 @@ gr_st <- aggregate(x ~ date, gr_iv, function(z) c(mean = mean(z), hi = max(z), l
 gr_st <- data.frame(date = gr_st$date, cm = 30.48 * gr_st$x[, "mean"], hi = 30.48 * gr_st$x[, "hi"],
                     lo = 30.48 * gr_st$x[, "lo"], n = gr_st$x[, "n"])
 gr_st[gr_st$n < 80, c("cm", "hi", "lo")] <- NA
+## Fowlers Bluff (rkm 24.5) and Manatee Springs (beside the Upper transect): 15-min
+## gage height 2009-10 to 2016-09; no published gage datum
+iv_daily <- function(site, years) {
+  iv <- do.call(rbind, lapply(years, function(y) usgs_iv_year(site, "00065", y)))
+  iv <- iv[!is.na(iv$x), ]
+  a <- aggregate(x ~ date, iv, function(z) c(mean = mean(z), hi = max(z), lo = min(z), n = length(z)))
+  a <- data.frame(date = a$date, cm = 30.48 * a$x[, "mean"], hi = 30.48 * a$x[, "hi"], lo = 30.48 * a$x[, "lo"], n = a$x[, "n"])
+  a[a$n < 80, c("cm", "hi", "lo")] <- NA
+  a
+}
+fb_st <- iv_daily("02323590", 2009:2016)
+ms_st <- iv_daily("02323567", 2009:2016)
 
 ## ---- NOAA hourly heights, one request per year -------------------------------
 noaa_year <- function(y) {
@@ -124,6 +141,10 @@ g$stage_gr_cm <- gr_st$cm[match(g$date, gr_st$date)]
 g$stage_gr_n  <- gr_st$n[match(g$date, gr_st$date)]
 g$stage_gr_hi_cm <- gr_st$hi[match(g$date, gr_st$date)]
 g$stage_gr_lo_cm <- gr_st$lo[match(g$date, gr_st$date)]
+for (v in c("cm", "hi", "lo")) {
+  g[[sub("_cm_cm", "_cm", paste0("stage_fb_", ifelse(v == "cm", "", paste0(v, "_")), "cm"))]] <- fb_st[[v]][match(g$date, fb_st$date)]
+  g[[sub("_cm_cm", "_cm", paste0("stage_ms_", ifelse(v == "cm", "", paste0(v, "_")), "cm"))]] <- ms_st[[v]][match(g$date, ms_st$date)]
+}
 g$sal_wp_ppt <- wps$value[match(g$date, wps$date)]
 g$sal_wp_n   <- ifelse(is.na(g$sal_wp_ppt), 0L, wps$n[match(g$date, wps$date)])
 g$sc_gr_uScm <- sc$value[match(g$date, sc$date)]

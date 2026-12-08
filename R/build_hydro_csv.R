@@ -58,9 +58,14 @@
 ##   Middle: no wells. The swamp holds water above the river's daily mean (Light
 ##           et al. 2002, PP 1656-A, app. III: the pool at 95 m stood at 0.52-0.89 m
 ##           while the river's daily mean was 0.31-0.65 m), so the river's daily
-##           HIGH drives it. H = daily high at rkm 19.8, a distance-weighted
-##           average of Wilcox stage (rkm 53.8, no tide) and the Gopher River
-##           daily high (rkm 9.1), detrended and given r_SLR as at Lower. The
+##           HIGH drives it. H = daily high at rkm 19.8, interpolated as in Light
+##           et al. (table 4) between the nearest tidal gages: Fowlers Bluff (rkm
+##           24.5, USGS 02323590, 15-min 2009-16) and Gopher River (rkm 9.1), each
+##           detrended, gap-filled from discharge and Cedar Key, and given r_SLR.
+##           Fowlers Bluff has no published datum: it is set so the 1990-99 median
+##           daily high at TK is Light's 0.78 m (app. I; CFF_FB_DATUM_CM overrides).
+##           CFF_MIDDLE_RIVER=wilcox uses Wilcox stage (rkm 53.8, no tide) instead
+##           of Fowlers Bluff, as before. The
 ##           floodplain response comes from the Lower wells: depth below ground at
 ##           each Lower well regressed on (local daily high - ground), a natural
 ##           spline with 4 df (retention curve). Middle WSE = z_ref + curve(H - z_ref)
@@ -94,6 +99,9 @@ ck_msl_ngvd_cm <- as.numeric(Sys.getenv("CFF_CK_MSL_NGVD_CM", "17.4"))
 gr_datum_cm    <- suppressWarnings(as.numeric(Sys.getenv("CFF_GR_DATUM_CM", NA)))
 mid_offset_cm  <- suppressWarnings(as.numeric(Sys.getenv("CFF_MIDDLE_OFFSET_CM", NA)))
 lk_hi_offset_cm <- as.numeric(Sys.getenv("CFF_LK_HI_OFFSET_CM", "-5"))
+mid_river      <- Sys.getenv("CFF_MIDDLE_RIVER", "fowlers")   # "fowlers" (Light et al. method) or "wilcox"
+fb_datum_cm    <- suppressWarnings(as.numeric(Sys.getenv("CFF_FB_DATUM_CM", NA)))
+light_tk_mdh_cm <- 78    # Light et al. 2002 app. I: median daily high at TK (rkm 19.90), 1986-99, m above sea level x 100
 out_name       <- Sys.getenv("CFF_HYDRO_OUT", "hydro_daily.csv")
 wilcox_datum_cm <- -0.53 * 30.48                     # USGS, NGVD29
 rkm <- c(Wilcox = 53.8, Gopher = 9.1, Middle = 19.8)   # manuscript; Lewis et al. Table 1
@@ -171,6 +179,17 @@ ph0 <- predict(hi_rating0, newdata = transform(g, t = t_ref))
 g$H_notide <- g$H_reconstructed & is.na(ph)
 g$Gh <- ifelse(g$H_reconstructed, ifelse(g$H_notide, ph0, ph), g$stage_gr_hi_cm - hi_gamma * (g$t - t_ref))
 g$Gh_sd <- ifelse(g$H_notide, summary(hi_rating0)$sigma, ifelse(g$H_reconstructed, summary(hi_rating)$sigma, 0))
+
+## Fowlers Bluff (rkm 24.5) daily high, 2009-16, detrended and gap-filled the same way
+fb_ok <- !is.na(g$stage_fb_hi_cm) & !is.na(g$sl_hi_anom) & !is.na(g$sl_anom)
+fb_rating  <- lm(stage_fb_hi_cm ~ splines::ns(lq, 4) + sl_hi_anom + sl_anom + t, data = g[fb_ok, ])
+fb_rating0 <- lm(stage_fb_hi_cm ~ splines::ns(lq, 4) + t, data = g[!is.na(g$stage_fb_hi_cm), ])
+fb_gamma <- coef(fb_rating)[["t"]]
+g$F_reconstructed <- is.na(g$stage_fb_hi_cm)
+pf  <- predict(fb_rating,  newdata = transform(g, t = t_ref))
+pf0 <- predict(fb_rating0, newdata = transform(g, t = t_ref))
+g$Fh <- ifelse(g$F_reconstructed, ifelse(is.na(pf), pf0, pf), g$stage_fb_hi_cm - fb_gamma * (g$t - t_ref))
+g$Fh_sd <- ifelse(!g$F_reconstructed, 0, ifelse(is.na(pf), summary(fb_rating0)$sigma, summary(fb_rating)$sigma))
 slr    <- r_slr_cm_yr * (g$t - t_ref)
 slr_se <- r_slr_se_cm_yr * abs(g$t - t_ref)
 
@@ -246,7 +265,28 @@ cor_gr <- c(HL1 = cor(w$lk_a[cal], Gw[cal]), HL2 = cor(w$lk_b[cal], Gw[cal]))
 ## ---- Middle: distance-weighted river level, profile-based ------------------------------
 w_gr <- (rkm[["Wilcox"]] - rkm[["Middle"]]) / (rkm[["Wilcox"]] - rkm[["Gopher"]])
 riv_cm <- (1 - w_gr) * (g$S + wilcox_datum_cm) + w_gr * (g$G + gr_datum_cm + slr)       # daily mean
-hi_mi_cm <- (1 - w_gr) * (g$S + wilcox_datum_cm) + w_gr * (g$Gh + gr_datum_cm + slr)    # daily high
+p90 <- g$date >= as.Date("1990-01-01") & g$date <= as.Date("1999-12-31")
+if (mid_river == "fowlers") {
+  ## Light et al. (2002, table 4) estimated TK daily highs by linear interpolation between the
+  ## nearest tidal gages up- and downstream. Here: Fowlers Bluff (rkm 24.5) and Gopher River.
+  ## Fowlers Bluff has no published datum; it is set so the 1990-99 median daily high at TK
+  ## equals Light's 0.78 m (app. I, 1986-99). Light's MMH (0.96 m) and MDL (0.10 m) are checks.
+  w_fb <- (24.5 - rkm[["Middle"]]) / (24.5 - rkm[["Gopher"]])                 # weight on Gopher River
+  gr_hi_ngvd <- g$Gh + gr_datum_cm + slr
+  tk_at <- function(d) (1 - w_fb) * (g$Fh + d + slr) + w_fb * gr_hi_ngvd
+  fb_datum_src <- "CFF_FB_DATUM_CM"
+  if (is.na(fb_datum_cm)) { fb_datum_cm <- uniroot(function(d) median(tk_at(d)[p90]) - light_tk_mdh_cm, c(-300, 300))$root
+                            fb_datum_src <- "fitted to Light's TK median daily high" }
+  hi_mi_cm <- tk_at(fb_datum_cm)
+  hi_sd <- sqrt(((1 - w_fb) * g$Fh_sd)^2 + (w_fb * g$Gh_sd)^2)
+  hi_rec <- g$F_reconstructed | g$H_reconstructed
+} else {
+  w_fb <- NA; fb_datum_src <- "not used"
+  hi_mi_cm <- (1 - w_gr) * (g$S + wilcox_datum_cm) + w_gr * (g$Gh + gr_datum_cm + slr)    # daily high
+  hi_sd <- sqrt((w_gr * g$Gh_sd)^2 + ((1 - w_gr) * ifelse(g$stage_filled, sd(resid(rating)), 0))^2)
+  hi_rec <- g$H_reconstructed
+}
+tk_mmh <- median(tapply(hi_mi_cm[p90], format(g$date[p90], "%Y-%m"), max))
 z_ref <- median(zg$Middle)
 rel_mi <- hi_mi_cm - 100 * z_ref
 wse_mi0 <- z_ref + predict(ret_fit, newdata = data.frame(rel = rel_mi)) / 100
@@ -264,10 +304,9 @@ if (!is.na(mid_offset_cm)) { off_src <- "CFF_MIDDLE_OFFSET_CM"
 wse_mi <- wse_mi0 + mid_offset_cm / 100
 ps <- profile_summary("Middle", wse_mi, wse_mi)
 middle <- data.frame(date = g$date, transect = "Middle", wl_cm = ps$wl_cm,
-                     wl_se = sqrt(ret_sigma^2 + off_se^2 + (w_gr * g$Gh_sd)^2 + (w_gr * slr_se)^2 +
-                                  ((1 - w_gr) * ifelse(g$stage_filled, sd(resid(rating)), 0))^2),
+                     wl_se = sqrt(ret_sigma^2 + off_se^2 + hi_sd^2 + slr_se^2),
                      frac_flooded = ps$frac, wse_m = wse_mi, wl_observed_cm = NA,
-                     driver_reconstructed = g$H_reconstructed, wl_basis = "transfer",
+                     driver_reconstructed = hi_rec, wl_basis = "transfer",
                      driver_extrapolated = rel_mi < min(ret$rel) | rel_mi > max(ret$rel))
 wse_mi <- data.frame(date = g$date, transect = "Middle", well1 = "river", d1_m = 0, wse1_m = wse_mi,
                      well2 = "river", d2_m = len[["Middle"]], wse2_m = wse_mi, river_hi_m = hi_mi_cm / 100)
@@ -310,12 +349,12 @@ r2 <- function(m) summary(m)$r.squared
 smry <- data.frame(
   transect = c("Upper", "Middle", "Lower"),
   wl_basis = c(upper$wl_basis[1], "transfer", "profile"),
-  driver = c("Wilcox stage", sprintf("daily high %.3f x Wilcox + %.3f x Gopher River high (detrended) + SLR; Lower retention curve + %.1f cm offset", 1 - w_gr, w_gr, mid_offset_cm),
+  driver = c("Wilcox stage", if (mid_river == "fowlers") sprintf("daily high %.3f x Fowlers Bluff + %.3f x Gopher River (detrended) + SLR; Lower retention curve + %.1f cm offset", 1 - w_fb, w_fb, mid_offset_cm) else sprintf("daily high %.3f x Wilcox + %.3f x Gopher River high (detrended) + SLR; Lower retention curve + %.1f cm offset", 1 - w_gr, w_gr, mid_offset_cm),
              sprintf("Gopher River stage (detrended) + SLR; HL1 at %.1f m, HL2 at %.1f m", pos_lo$dist_m[1], pos_lo$dist_m[2])),
   n_cal_days = c(n_up, off_n, e1$n),
   r2 = c(r2_up, summary(ret_fit)$r.squared, mean(c(r2(e1$m), r2(e2$m)))),
   lag1_resid_ar = c(acf(res_up, plot = FALSE)$acf[2], gr_res_ar, acf(res_lo, plot = FALSE)$acf[2]),
-  pct_days_driver_reconstructed = c(100 * mean(upper$driver_reconstructed), 100 * mean(g$H_reconstructed), 100 * mean(g$G_reconstructed)))
+  pct_days_driver_reconstructed = c(100 * mean(upper$driver_reconstructed), 100 * mean(hi_rec), 100 * mean(g$G_reconstructed)))
 write.csv(smry, file.path("data", "hydro_model_summary.csv"), row.names = FALSE)
 
 cat(sprintf("Wilcox stage: %d days filled from the rating (rating R2 = %.3f)\n", sum(g$stage_filled), rating_r2))
@@ -327,8 +366,10 @@ cat(sprintf("Gopher River datum: %.1f cm NGVD29 (estimated %.1f from %d low-flow
             gr_datum_cm, gr_datum_est, sum(low), ck_msl_ngvd_cm))
 cat(sprintf("Gopher River daily-high rating: R2 = %.3f, residual SD = %.1f cm; %d days without Cedar Key use discharge only (SD %.1f / %.1f cm mean / high)\n",
             r2(hi_rating), summary(hi_rating)$sigma, sum(g$G_notide), gr_sigma0, summary(hi_rating0)$sigma))
-cat(sprintf("Middle: daily high weight %.3f Gopher River, %.3f Wilcox; retention curve from %d Lower well-days (R2 %.3f, SD %.1f cm); z_ref %.3f m; offset %.1f +/- %.1f cm (%s)\n",
-            w_gr, 1 - w_gr, nrow(ret), summary(ret_fit)$r.squared, ret_sigma, z_ref, mid_offset_cm, off_se, off_src))
+if (mid_river == "fowlers") cat(sprintf("Fowlers Bluff daily-high rating (2009-16): R2 = %.3f, SD %.1f cm; datum %.1f cm NGVD29 (%s); TK 1990-99 median daily high %.1f, monthly high %.1f cm (Light 78, 96)\n",
+            summary(fb_rating)$r.squared, summary(fb_rating)$sigma, fb_datum_cm, fb_datum_src, median(hi_mi_cm[p90]), tk_mmh))
+cat(sprintf("Middle (%s): daily high weight %.3f Gopher River, %.3f Wilcox; retention curve from %d Lower well-days (R2 %.3f, SD %.1f cm); z_ref %.3f m; offset %.1f +/- %.1f cm (%s)\n",
+            mid_river, ifelse(mid_river == "fowlers", w_fb, w_gr), ifelse(mid_river == "fowlers", 0, 1 - w_gr), nrow(ret), summary(ret_fit)$r.squared, ret_sigma, z_ref, mid_offset_cm, off_se, off_src))
 cat(sprintf("Lower: HL1 at %.1f m (ground %.2f m), HL2 at %.1f m (ground %.2f m); profile mean %.2f m; R2 %.3f / %.3f; r with Gopher River %.2f / %.2f\n",
             pos_lo$dist_m[1], pos_lo$z_m[1], pos_lo$dist_m[2], pos_lo$z_m[2], mean(zg$Lower), r2(e1$m), r2(e2$m), cor_gr[1], cor_gr[2]))
 if (upper$wl_basis[1] == "wells") cat("Upper: well-referenced (MS1/MS2 positions not yet entered)\n")
