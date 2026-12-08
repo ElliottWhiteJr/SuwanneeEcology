@@ -44,7 +44,9 @@ Survey and environmental data:
 
 ```
 CLAUDE.md                          this file
-R/cff_tolerance_filter_workflow.R  full annotated pipeline (single script)
+R/cff_tolerance_filter_workflow.R  driver: sources the stage files in order (CFF_STOP_AFTER stops early)
+R/workflow/                        00_setup.R, 01_data.R, stage_A_pool.R, stage_2_environment.R ...
+                                   stage_7_sensitivity.R, figures.R, save.R (one environment, one seed)
 R/build_*.R, R/fetch_gage_data.R  build the input CSVs from the raw files
 R/geometry_defs.R                  transect lengths, sampled start and belt widths (shared)
 R/build_geometry.R                 Stage 0: marker blocks, block elevation, stem and well placement
@@ -73,10 +75,13 @@ CFF_QUICK=TRUE CFF_SCENARIO=succession CFF_OUT=cff_outputs/succession Rscript R/
 
 # Full run (several minutes; slowest step is Stage 7c refits)
 Rscript R/cff_tolerance_filter_workflow.R
+
+# Stop after a stage (A, 2-7) and save the results so far; no figures
+CFF_STOP_AFTER=5 CFF_SIMULATE=FALSE Rscript R/cff_tolerance_filter_workflow.R
 ```
 
 - **Spatial unit:** with real data the workflow runs on the survey-marker blocks by default (`CFF_UNIT=block`; Upper 24, Middle 14, Lower 5, from `tree_geometry.csv` and `transect_blocks.csv`, unit area = block sampled area). `CFF_UNIT=segment` restores equal 30 m segments; simulated data always use segments. With blocks, Stage 7d reruns the composition tests on 20, 30 and 50 m segments.
-- **Real data:** `CFF_SIMULATE=FALSE Rscript R/cff_tolerance_filter_workflow.R` (or set `SIMULATE` in section 0), with the CSVs in `data/`. Build them first: `R/build_trees_csv.R`, `R/fetch_gage_data.R`, `R/build_wells_csv.R`, `R/build_geometry.R`, `R/build_hydro_csv.R`, `R/build_well_15min.R` (then `R/build_hydro_csv.R` again), `R/build_block_hydro.R`, `R/build_storm_events.R`, `R/build_hydro_events.R`.
+- **Real data:** `CFF_SIMULATE=FALSE Rscript R/cff_tolerance_filter_workflow.R` (or set `SIMULATE` in `R/workflow/00_setup.R`), with the CSVs in `data/`. Build them first: `R/build_trees_csv.R`, `R/fetch_gage_data.R`, `R/build_wells_csv.R`, `R/build_geometry.R`, `R/build_hydro_csv.R`, `R/build_well_15min.R` (then `R/build_hydro_csv.R` again), `R/build_block_hydro.R`, `R/build_storm_events.R`, `R/build_hydro_events.R`.
 - **Required packages:** dplyr, tidyr, ggplot2, glmmTMB, emmeans, mclust (plus readxl for `R/build_trees_csv.R`; DHARMa optional).
 - **Tested environment:** R 4.3.3, dplyr 1.1.4, glmmTMB 1.1.8, emmeans 1.10.0.
 - **Written out in base R, no package needed:** beta-diversity partitioning, Mann–Kendall/Sen trend tests, trait null models, and the maximum-entropy (CATS) model. This keeps every step visible. Don't swap in betapart, modifiedmk, or FD without checking that the results match.
@@ -231,13 +236,12 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 
 ## TODO (next steps)
 
-0. Branch `geometry-workflow`: the workflow now runs on marker blocks (`CFF_UNIT=block`, default with real data) with block hydroperiod as the Stage 5d flood driver. Still to do: split into stage files with a driver. Upper hindcast cannot produce dry-season drawdowns (stage-only curve, 2016–18 calibration): decide whether to add a rainfall/ET or seasonal term (a seasonal harmonic alone cut month-out CV error only from 12.5 to 11.4 cm at MS2), and how to bound the curve outside its calibrated stage range (it turns up below S ≈ 52 cm and overshoots Wilcox at the largest floods).
+0. Branch `geometry-workflow`: the workflow now runs on marker blocks (`CFF_UNIT=block`, default with real data) with block hydroperiod as the Stage 5d flood driver. The single script is split into stage files under `R/workflow/` with `R/cff_tolerance_filter_workflow.R` as the driver (quick runs on simulated and real data reproduce the single script; only glmmTMB fits differ, by ~1e-11, as they do between two runs of the same script). Open: Upper hindcast cannot produce dry-season drawdowns (stage-only curve, 2016–18 calibration): decide whether to add a rainfall/ET or seasonal term (a seasonal harmonic alone cut month-out CV error only from 12.5 to 11.4 cm at MS2), and how to bound the curve outside its calibrated stage range (it turns up below S ≈ 52 cm and overshoots Wilcox at the largest floods).
 
 1. Recruit positions (`data/recruit_positions.csv`).
 2. The Gopher River gage datum (estimated). A sub-daily (high-tide) flooding metric for Lower from 15-min stage.
 3. Full (non-quick) real-data run once inputs are settled. Add residual diagnostics (DHARMa) for the glmmTMB models.
 5. Optional: leave-one-transect-out maxent prior; transect-end edge correction for crowding; year-block bootstrap for the salinity bridge models.
-6. Consider splitting the single script into stage files under `R/` with a `run_all.R` driver once the analysis is stable.
 
 ## Confidentiality
 
