@@ -74,6 +74,7 @@ CFF_QUICK=TRUE CFF_SCENARIO=succession CFF_OUT=cff_outputs/succession Rscript R/
 Rscript R/cff_tolerance_filter_workflow.R
 ```
 
+- **Spatial unit:** with real data the workflow runs on the survey-marker blocks by default (`CFF_UNIT=block`; Upper 24, Middle 14, Lower 5, from `tree_geometry.csv` and `transect_blocks.csv`, unit area = block sampled area). `CFF_UNIT=segment` restores equal 30 m segments; simulated data always use segments. With blocks, Stage 7d reruns the composition tests on 20, 30 and 50 m segments.
 - **Real data:** `CFF_SIMULATE=FALSE Rscript R/cff_tolerance_filter_workflow.R` (or set `SIMULATE` in section 0), with the CSVs in `data/`. Build them first: `R/build_trees_csv.R`, `R/fetch_gage_data.R`, `R/build_wells_csv.R`, `R/build_geometry.R`, `R/build_hydro_csv.R`, `R/build_block_hydro.R`, `R/build_storm_events.R`, `R/build_hydro_events.R`.
 - **Required packages:** dplyr, tidyr, ggplot2, glmmTMB, emmeans, mclust (plus readxl for `R/build_trees_csv.R`; DHARMa optional).
 - **Tested environment:** R 4.3.3, dplyr 1.1.4, glmmTMB 1.1.8, emmeans 1.10.0.
@@ -177,7 +178,7 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 | 3 | Variance of each tolerance across the pool; permutation Spearman tests of the trade-offs; species carrying each axis (3c); manuscript species clustering (PCA + Ward, k = 3) with an independent-shuffle structure test and adjusted-Rand stability under score draws (3d) | Are the filter axes usable? Are "tolerance assemblages" real? |
 | 4a | Community-weighted means and functional dispersion vs trait-shuffle nulls (standardised effect sizes), per segment and per transect | A2, B1 |
 | 4b | Maximum-entropy model with the pooled-abundance prior; lambdas = filter selectivity | A2 ("selectivity unknown") |
-| 5 | Tree-level glmmTMB models: mortality (cloglog link, offset log interval), growth (relative growth rate), recruitment (negative binomial). Tolerance × transect interactions via `emtrends`, plus a coast-minus-upstream contrast | Core test of A2, B1 |
+| 5 | Tree-level glmmTMB models: mortality (cloglog link, offset log interval), growth (relative growth rate), recruitment (negative binomial). Tolerance × transect interactions via `emtrends`, plus a coast-minus-upstream contrast. 5d (blocks only): flood × block hydroperiod (growing season, between surveys; Lower at high tide) with transect fixed, so the flood filter is estimated within transects | Core test of A2, B1 |
 | 6 | Gaussian mixtures (1–4 clusters, BIC) on segment trait profiles; moving-block bootstrap; state transition matrix; block sign-flip tests on change vectors; 3!-permutation ordering test; Upper negative control (6e); manuscript Riverine:Tidal IV ratio with block-bootstrap CI and cluster-label permutation null (6f) | A3, B2 |
 | 7 | Sensitivity: relocation handling, including multi-stemmed trees, tolerance-score draws, segment length (20 / 50 m), leave-one-species-out (7e) | Robustness |
 
@@ -195,8 +196,8 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 
 - **Only three transects and two surveys.** Transect is a fixed 3-level factor. Models can show that filter strength differs among the three positions, but cannot separate environment from site identity. Never treat transect-level environmental variables as continuous predictors with real replication.
 - **Ordering tests have a floor.** Continuum-ordering tests have a minimum attainable p of 1/6 ≈ 0.17. Report it as is.
-- **Segments are spatially autocorrelated.** Use block resampling and block sign-flips; segment-level p-values are otherwise optimistic.
-- **The Lower transect yields only ~5 segments** at 30 m. Report that imbalance.
+- **Blocks and segments are spatially autocorrelated.** Use block resampling and block sign-flips; segment-level p-values are otherwise optimistic.
+- **The Lower transect yields only 5 blocks** (and ~5 segments at 30 m). Report that imbalance. Blocks differ in area (sampled area varies with belt width and marker spacing), so block-level community statistics carry unequal sampling effort.
 - **Trees without positions** (all recruits in the current data) are left out of segments, crowding and the tree-level models, so segment-level t2 communities contain survivors only, and recruitment is modelled as species × transect counts with no segment effect. The script prints how many trees this affects.
 - **Upper had zero recruits** in the real data, so it is dropped from the recruitment model to avoid complete separation. There are about 60 recruits in total, so treat recruitment results as weak evidence.
 - **The salinity index is relative exposure**, not absolute groundwater salinity. Middle has no groundwater index; do not borrow one from another transect.
@@ -220,7 +221,7 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 
 ## TODO (next steps)
 
-0. Branch `geometry-workflow`: rebuild the workflow on marker blocks (replacing 30 m segments), with block elevation and well positions from Stage 0, split into stage files with a driver. All four wells placed; block-level flooding built (`R/build_block_hydro.R`); next: the block-based workflow. Upper hindcast cannot produce dry-season drawdowns (stage-only curve, 2016–18 calibration): decide whether to add a rainfall/ET or seasonal term (a seasonal harmonic alone cut month-out CV error only from 12.5 to 11.4 cm at MS2), and how to bound the curve outside its calibrated stage range (it turns up below S ≈ 52 cm and overshoots Wilcox at the largest floods).
+0. Branch `geometry-workflow`: the workflow now runs on marker blocks (`CFF_UNIT=block`, default with real data) with block hydroperiod as the Stage 5d flood driver. Still to do: split into stage files with a driver. Upper hindcast cannot produce dry-season drawdowns (stage-only curve, 2016–18 calibration): decide whether to add a rainfall/ET or seasonal term (a seasonal harmonic alone cut month-out CV error only from 12.5 to 11.4 cm at MS2), and how to bound the curve outside its calibrated stage range (it turns up below S ≈ 52 cm and overshoots Wilcox at the largest floods).
 
 1. Recruit positions (`data/recruit_positions.csv`).
 2. The Gopher River gage datum (estimated). A sub-daily (high-tide) flooding metric for Lower from 15-min stage.

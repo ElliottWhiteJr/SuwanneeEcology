@@ -63,6 +63,14 @@ out_dir  <- Sys.getenv("CFF_OUT", "cff_outputs")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
 seg_len_m        <- 30     # target segment length; Stage 7 re-runs at 20 and 50 m
+## Spatial unit. "block" (default with real data): the survey-marker blocks of
+## R/build_geometry.R (Upper 24, Middle 14, Lower 5; data/tree_geometry.csv,
+## data/transect_blocks.csv), each with its own sampled area, ground elevation
+## and hydrology (data/block_hydro_summary.csv). "segment": equal-length
+## segments of seg_len_m (the only option with simulated data). With blocks,
+## Stage 7d re-runs the composition tests on 20, 30 and 50 m segments.
+UNIT <- Sys.getenv("CFF_UNIT", if (SIMULATE) "segment" else "block")
+stopifnot(UNIT %in% c("block", "segment"), !(SIMULATE && UNIT == "block"))
 ## Belt width is per transect (see `transects` below): Turkey Island (Middle)
 ## was sampled on the west side only, 5 m wide.
 crowd_radius_m   <- 5      # neighbourhood radius for the crowding covariate
@@ -274,10 +282,35 @@ stopifnot(!anyDuplicated(dat$traits$species),
 ## -----------------------------------------------------------------------------
 ## 1b. PREPARATION: segments, basal area, community tables
 ## -----------------------------------------------------------------------------
-prep_trees <- function(trees, transects, seg_len, include_multistem = FALSE) {
+prep_trees <- function(trees, transects, seg_len, include_multistem = FALSE, unit = UNIT) {
   tr <- trees
   if (!include_multistem) tr <- tr[!tr$multistem, ]
   tr <- left_join(tr, transects[, c("transect", "rkm", "length_m", "belt_width_m", "interval_yr")], by = "transect")
+  if (unit == "block") {
+    ## Marker blocks: seg = block number along the line, segment_id keeps the
+    ## "<transect>_<NNN>" form the rest of the script parses; block_id is the
+    ## geometry ID (e.g. MS_B03). Trees without a position have no block.
+    geo <- read.csv(file.path(data_dir, "tree_geometry.csv"), stringsAsFactors = FALSE)
+    blk <- read.csv(file.path(data_dir, "transect_blocks.csv"), stringsAsFactors = FALSE)
+    tr$block_id <- geo$block_id[match(tr$tree_id, geo$tree_id)]
+    tr$block_id[is.na(tr$dist_m)] <- NA
+    k <- match(tr$block_id, blk$block_id)
+    tr$seg <- blk$block[k]
+    tr$segment_id <- ifelse(is.na(tr$seg), NA_character_, paste(tr$transect, sprintf("%03d", tr$seg), sep = "_"))
+    tr$seg_area_ha <- blk$area_ha[k]
+    tr$z_ground_m <- geo$z_ground_m[match(tr$tree_id, geo$tree_id)]
+    hs <- read.csv(file.path(data_dir, "block_hydro_summary.csv"), stringsAsFactors = FALSE)
+    hs <- hs[hs$period == "between_surveys", ]
+    j <- match(tr$block_id, hs$block_id)
+    tr$block_hp_gs <- hs$hydroperiod_gs[j]          # headline measure (Lower at high tide)
+    tr$block_depth_cm <- hs$depth_mean_cm[j]
+    if (any(!is.na(tr$dist_m) & is.na(tr$seg)))
+      warning(sum(!is.na(tr$dist_m) & is.na(tr$seg)), " positioned trees fall in no block")
+    tr$ba1 <- ifelse(is.na(tr$dbh1), 0, pi * (tr$dbh1 / 200)^2)
+    tr$ba2 <- ifelse(is.na(tr$dbh2), 0, pi * (tr$dbh2 / 200)^2)
+    tr$transect <- factor(tr$transect, levels = lev)
+    return(tr)
+  }
   ## Equal-length segments that tile each transect exactly (no partial end
   ## segment). The Lower transect yields few segments at any length; report
   ## that imbalance rather than letting pooled statistics hide it.
@@ -340,8 +373,8 @@ pool    <- sort(unique(tr_main$species))
 Tr      <- as.matrix(dat$traits[match(pool, dat$traits$species), c("shade", "flood", "salinity")])
 rownames(Tr) <- pool
 
-cat("\nSegments per transect (target length", seg_len_m, "m):\n")
-print(tapply(tr_main$seg, tr_main$transect, max))
+cat(if (UNIT == "block") "\nMarker blocks per transect:\n" else paste("\nSegments per transect (target length", seg_len_m, "m):\n"))
+print(tapply(tr_main$seg, tr_main$transect, max, na.rm = TRUE))
 
 results <- list()
 
@@ -906,6 +939,41 @@ results$m_grow <- m_grow; results$grow_slopes <- grow_slopes
 cat("\n[Stage 5b] Growth: RGR slope per tolerance unit (positive = tolerant species grow faster):\n")
 print(grow_slopes, digits = 3, row.names = FALSE)
 
+## 5d. Block flooding as the flood driver (blocks only). Hydroperiod varies
+##     between blocks WITHIN each transect, so with transect as a fixed effect
+##     the flood filter is estimated from within-transect contrasts, which the
+##     transect-level design cannot give. Driver: growing-season hydroperiod of
+##     the tree's block over the between-survey window (Lower at high tide,
+##     data/block_hydro_summary.csv). Prediction: flood x hydroperiod < 0
+##     (flood-tolerant species die less where blocks are wetter), and for
+##     growth > 0. Upper's low blocks sit near the water table, so their
+##     hydroperiods are uncertain (CLAUDE.md, Upper caveat).
+if (UNIT == "block") {
+  hp_mean <- mean(dm$block_hp_gs, na.rm = TRUE)
+  dm$hp_c <- dm$block_hp_gs - hp_mean
+  f_mort_hp <- dead ~ transect + (shade_c + sal_c) * transect + flood_c * hp_c + log_dbh_c + crowd_s +
+    offset(log(interval_yr)) + (1 | species) + (1 | segment_id)
+  m_mort_hp <- glmmTMB(f_mort_hp, family = binomial(link = "cloglog"), data = dm[!is.na(dm$hp_c), ])
+  dg$hp_c <- dg$block_hp_gs - hp_mean
+  m_grow_hp <- glmmTMB(rgr ~ transect + (shade_c + sal_c) * transect + flood_c * hp_c + log_dbh_c + crowd_s +
+                         (1 | species) + (1 | segment_id), data = dg[!is.na(dg$hp_c), ])
+  hp_terms <- function(m, what) {
+    cf <- summary(m)$coefficients$cond
+    k <- c("hp_c", "flood_c", "flood_c:hp_c")
+    data.frame(model = what, term = k, estimate = cf[k, 1], SE = cf[k, 2], p = cf[k, 4],
+               aic_vs_main = AIC(m) - AIC(if (what == "mortality") m_mort else m_grow))
+  }
+  hp_tab <- rbind(hp_terms(m_mort_hp, "mortality"), hp_terms(m_grow_hp, "growth"))
+  ## The AIC difference is only indicative: the main models also carry
+  ## flood x transect, and the hp models are fitted on the same trees.
+  hp_rng <- tapply(dm$block_hp_gs, dm$transect, function(x) paste(round(range(x, na.rm = TRUE), 2), collapse = "-"))
+  results$m_mort_hp <- m_mort_hp; results$m_grow_hp <- m_grow_hp; results$block_flood <- hp_tab
+  cat("\n[Stage 5d] Block hydroperiod (growing season, between surveys) as the flood driver.\n",
+      "         Range by transect:", paste(names(hp_rng), hp_rng, collapse = "; "), "\n",
+      "         Prediction: flood_c:hp_c < 0 for mortality, > 0 for growth.\n")
+  print(hp_tab, digits = 3, row.names = FALSE)
+}
+
 ## 5c. Ingrowth (recruits). Counts of recruits per species per segment, for
 ##     species present in that transect at t1 (the manuscript reports recruits
 ##     from extant species only). Offset: area x years. Local t1 basal area of
@@ -1226,8 +1294,8 @@ cat("\n[Stage 7e] Leave-one-species-out (first row = all species; others in orde
 print(jack, digits = 3, row.names = FALSE)
 
 ## 7d. Segment length: re-run the composition-based tests at 20 and 50 m.
-sens_seg <- do.call(rbind, lapply(c(20, 50), function(L) {
-  cl <- community_long(prep_trees(dat$trees, transects, L, include_multistem))
+sens_seg <- do.call(rbind, lapply(if (UNIT == "block") c(20, 30, 50) else c(20, 50), function(L) {
+  cl <- community_long(prep_trees(dat$trees, transects, L, include_multistem, unit = "segment"))
   cm <- comm_matrix(cl, "segment", "ba", pool)
   s  <- trait_filter_ses(cm, Tr, max(99, n_null %/% 5))
   G  <- Mclust(cm$P %*% Tr, G = 1:4, verbose = FALSE)$G
