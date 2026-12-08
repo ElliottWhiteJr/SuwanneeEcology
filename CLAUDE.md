@@ -30,6 +30,7 @@ reject. Do not use descriptive summaries that can only confirm it.
 
 Survey and environmental data:
 
+- **Sampled stretch:** Upper trees were sampled from 140 m onward only (140–1009 m); Middle and Lower over their full length.
 - **Belt transects:** 10 m wide (5 m each side of the centre line) at Upper and Lower; Middle (Turkey Island) was sampled on the west side only, 5 m wide (`belt_width_m` in `transects`). Stems are mapped by distance along the line; side is recorded only at Middle.
 - **Size threshold:** stems ≥10 cm DBH and ≥3 m tall. Multi-stemmed trees were excluded in the manuscript.
 - **Surveys:** original survey 1996 at all three transects (t1); resurvey 2017 at Upper and Lower, 2019 at Middle (t2).
@@ -103,7 +104,7 @@ Rscript R/cff_tolerance_filter_workflow.R
 
 **`well_locations.csv`** — `transect`, `well` (HL1, HL2, MS1, MS2), `water_col` (column in `Water.csv`), `dist_m`, `ground_z_ngvd29_m` (surveyed, optional), `notes`. Entered by hand; `R/build_geometry.R` writes an empty template.
 
-**`transect_blocks.csv`**, **`tree_geometry.csv`** — written by `Rscript R/build_geometry.R`. Blocks are the intervals between consecutive markers (Upper 27, Middle 14, Lower 5; Upper's 5.3 m tail past marker 94 joins the last block), with area, profile elevation mean/min/max/sd and stem counts. `tree_geometry.csv` gives each stem's `block_id` and ground elevation from the profile.
+**`transect_blocks.csv`**, **`tree_geometry.csv`** — written by `Rscript R/build_geometry.R`. Blocks are the intervals between consecutive markers within the sampled stretch (Upper 24, Middle 14, Lower 5). Upper was sampled from 140 m onward only: the line before 140 m is dropped and the 140–150.5 m stub joins the next block (marker 69 → 71, 140–200 m); Upper's 5.3 m tail past marker 94 joins the last block. Sampled area: Upper 0.869 ha, Middle 0.206 ha, Lower 0.146 ha, with area, profile elevation mean/min/max/sd and stem counts. `tree_geometry.csv` gives each stem's `block_id` and ground elevation from the profile.
 
 **`species_clusters.csv`** (optional) — `species`, `cluster` (1 = Riverine … 3 = Tidal), `label`: the published cluster memberships (Fig. X2). When present, Stages 6f and 7e use them instead of the algorithmic partition. HCPC on the current scores does **not** reproduce them (it gives 9/15/6 species; published 14/13/3; ARI 0.35).
 

@@ -35,7 +35,8 @@
 ##  TRANSECT WATER LEVEL. For each day the water-surface elevation (WSE) is
 ##  interpolated linearly along the transect between its ends; depth(x) =
 ##  WSE(x) - z(x). Reported per day:
-##    wl_cm         profile-mean depth (cm; 0 = average ground surface)
+##    wl_cm         profile-mean depth over the sampled stretch (cm; 0 = average
+##                  ground surface; Upper sampled from 140 m only)
 ##    frac_flooded  share of the transect length with depth > 0
 ##  Hydroperiod in the workflow is the share of days with wl_cm > 0.
 ##
@@ -89,7 +90,8 @@ stopifnot(max(abs(w$lk - w$lk_mean), na.rm = TRUE) < 0.05,     # sheet means are
 
 el <- read.csv(file.path("data", "transect_elevation.csv"))
 z_at <- function(tr, x) { e <- el[el$transect == tr, ]; approx(e$dist_m, e$z_ngvd29_m, x, rule = 2, ties = mean)$y }
-grid <- lapply(len, function(L) seq(0, L, length.out = 401))
+sampled_from <- c(Upper = 140, Middle = 0, Lower = 0)   # Upper trees sampled from 140 m onward only
+grid <- mapply(function(L, a) seq(a, L, length.out = 401), len, sampled_from[names(len)], SIMPLIFY = FALSE)
 zg <- mapply(z_at, names(len), grid, SIMPLIFY = FALSE)
 
 g <- read.csv(file.path("data", "gage_daily.csv")); g$date <- as.Date(g$date)

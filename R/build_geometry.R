@@ -22,14 +22,17 @@
 ##                            the stem; NA where the position is unknown)
 ##  Run from the project root:  Rscript R/build_geometry.R
 ##
-##  Blocks are the intervals between consecutive survey markers. Where the line
-##  continues past the last marker (Upper: marker 94 at 1003.7 m, line 1009.0 m)
-##  the tail joins the last block. Distances: from the upland end at Upper and
+##  Blocks are the intervals between consecutive survey markers, within the
+##  sampled stretch: Upper was sampled from 140 m onward only, so the line before
+##  140 m is dropped and the 140-150.5 m stub joins the 150.5-200 m block (marker
+##  69 -> 71). Where the line continues past the last marker (Upper: marker 94
+##  at 1003.7 m, line 1009.0 m) the tail joins the last block. Distances: from the upland end at Upper and
 ##  Middle, from the riverbank at Lower (as in the report). Elevations: m NGVD29.
 ## =============================================================================
 
 geom <- data.frame(transect = c("Upper", "Middle", "Lower"), site = c("MS", "TK", "LK"),
-                   length_m = c(1009.0, 411.9, 145.5), belt_width_m = c(10, 5, 10))
+                   length_m = c(1009.0, 411.9, 145.5), belt_width_m = c(10, 5, 10),
+                   sampled_from_m = c(140, 0, 0))   # Upper: trees sampled from 140 m onward only
 
 mk <- read.csv(file.path("data", "transect_markers.csv"))
 el <- read.csv(file.path("data", "transect_elevation.csv"))
@@ -44,9 +47,18 @@ blocks <- do.call(rbind, lapply(seq_len(nrow(geom)), function(i) {
   n <- nrow(m) - 1
   from <- m$dist_m[1:n]; to <- m$dist_m[2:(n + 1)]
   to[n] <- g$length_m                                  # tail past the last marker joins the last block
+  mf <- m$marker[1:n]; mt <- m$marker[2:(n + 1)]
+  ## clip to the sampled stretch; a clipped stub shorter than half the median
+  ## block joins the next block
+  keep <- to > g$sampled_from_m
+  from <- pmax(from[keep], g$sampled_from_m); to <- to[keep]; mf <- mf[keep]; mt <- mt[keep]
+  if (length(to) > 1 && (to[1] - from[1]) < 0.5 * median(to - from)) {
+    to <- to[-1]; from <- from[-2]; mt <- mt[-1]; mf <- mf[-2]
+  }
+  n <- length(from)
   zs <- lapply(seq_len(n), function(k) z_at(g$transect, seq(from[k], to[k], length.out = 101)))
   data.frame(transect = g$transect, block_id = sprintf("%s_B%02d", g$site, seq_len(n)), block = seq_len(n),
-             marker_from = m$marker[1:n], marker_to = m$marker[2:(n + 1)],
+             marker_from = mf, marker_to = mt,
              from_m = from, to_m = to, length_m = to - from, belt_width_m = g$belt_width_m,
              area_ha = (to - from) * g$belt_width_m / 1e4,
              z_mean_m = sapply(zs, mean), z_min_m = sapply(zs, min),
@@ -63,8 +75,9 @@ tr$block_id <- NA_character_
 for (t in geom$transect) { s <- tr$transect == t; tr$block_id[s] <- assign_block(t, tr$dist_m[s]) }
 tr$z_ground_m <- NA_real_
 for (t in geom$transect) { s <- tr$transect == t & !is.na(tr$dist_m); tr$z_ground_m[s] <- z_at(t, tr$dist_m[s]) }
-out_of_line <- with(tr, !is.na(dist_m) & (dist_m < 0 | dist_m > geom$length_m[match(transect, geom$transect)]))
-if (any(out_of_line)) warning(sum(out_of_line), " stems lie outside 0..length of their transect")
+out_of_line <- with(tr, !is.na(dist_m) & (dist_m < geom$sampled_from_m[match(transect, geom$transect)] |
+                                           dist_m > geom$length_m[match(transect, geom$transect)]))
+if (any(out_of_line)) warning(sum(out_of_line), " stems lie outside the sampled stretch of their transect")
 
 t1 <- tr$status != "recruit"; t2 <- tr$status %in% c("survivor", "recruit")
 blocks$n_stems_t1 <- as.integer(table(factor(tr$block_id[t1], blocks$block_id)))
