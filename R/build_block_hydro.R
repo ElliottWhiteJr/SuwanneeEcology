@@ -36,7 +36,10 @@
 ##                            n_extrapolated (days with the driver outside its
 ##                            calibration range); hydroperiod_hi, area_flooded_hi
 ##                            (Lower: share of days depth_hi_cm > 0, mean
-##                            frac_flooded_hi)
+##                            frac_flooded_hi); hydro_measure says which
+##                            fills hydroperiod / hydroperiod_gs / area_flooded /
+##                            max_run_days (Lower: high_tide unless
+##                            CFF_LOWER_HYDRO=mean); daily means kept as *_mean
 ##    block_hydro_calibration.csv  per block, days with both wells observed:
 ##                            hydroperiod and mean/min depth from observed vs
 ##                            hindcast WSE (Upper and Lower; Middle has no wells)
@@ -88,9 +91,16 @@ names(wl) <- c("date", "HL1", "HL2", "MS1", "MS2")
 wl$date <- format(as.Date(wl$date, "%m/%d/%Y"))
 for (v in names(wl)[-1]) wl[[v]] <- suppressWarnings(as.numeric(wl[[v]]))
 wpos <- read.csv(file.path("data", "well_positions.csv"), stringsAsFactors = FALSE)
+## well ground adjustment from R/build_hydro_csv.R (Upper: datum offset from
+## Light et al.'s pool readings), so observed and hindcast WSE share a datum
+ms_file <- file.path("data", "hydro_model_summary.csv")
+gadj <- if (file.exists(ms_file)) read.csv(ms_file) else NULL
 obs_wse <- function(well, dates) {
   if (!well %in% names(wl)) return(rep(NA, length(dates)))
-  wpos$z_ground_ngvd29_m[wpos$well == well] + wl[[well]][match(dates, wl$date)] / 100
+  tr <- wpos$transect[wpos$well == well]
+  a <- if (!is.null(gadj$well_ground_adj_cm)) gadj$well_ground_adj_cm[gadj$transect == tr] else 0
+  if (length(a) != 1 || is.na(a)) a <- 0
+  wpos$z_ground_ngvd29_m[wpos$well == well] + a / 100 + wl[[well]][match(dates, wl$date)] / 100
 }
 
 hi_transects <- "Lower"
@@ -159,12 +169,30 @@ summarise <- function(d) {
              n_days = sum(!is.na(d$depth_cm)), n_reconstructed = sum(d$driver_reconstructed %in% TRUE),
              n_extrapolated = sum(d$driver_extrapolated %in% TRUE),
              hydroperiod_hi = if (all(is.na(d$depth_hi_cm))) NA_real_ else mean(d$depth_hi_cm > 0, na.rm = TRUE),
-             area_flooded_hi = if (all(is.na(d$frac_flooded_hi))) NA_real_ else mean(d$frac_flooded_hi, na.rm = TRUE))
+             hydroperiod_gs_hi = if (all(is.na(d$depth_hi_cm))) NA_real_ else mean(d$depth_hi_cm[gs] > 0, na.rm = TRUE),
+             area_flooded_hi = if (all(is.na(d$frac_flooded_hi))) NA_real_ else mean(d$frac_flooded_hi, na.rm = TRUE),
+             max_run_days_hi = if (all(is.na(d$depth_hi_cm))) NA_real_ else max_run(d$depth_hi_cm > 0))
+}
+## Headline flooding measure. Lower: high tide by default (CFF_LOWER_HYDRO=mean
+## for daily means), since Light et al.'s "inundated" points there are tidal.
+## hydroperiod, hydroperiod_gs, area_flooded and max_run_days then hold the
+## high-tide values; the daily-mean values are kept as *_mean.
+lower_measure <- Sys.getenv("CFF_LOWER_HYDRO", "high_tide")
+stopifnot(lower_measure %in% c("high_tide", "mean"))
+headline <- function(x) {
+  x$hydroperiod_mean <- x$hydroperiod; x$hydroperiod_gs_mean <- x$hydroperiod_gs
+  x$area_flooded_mean <- x$area_flooded; x$max_run_days_mean <- x$max_run_days
+  x$hydro_measure <- "daily_mean"
+  k <- x$transect %in% hi_transects & !is.na(x$hydroperiod_hi) & lower_measure == "high_tide"
+  x$hydroperiod[k] <- x$hydroperiod_hi[k]; x$hydroperiod_gs[k] <- x$hydroperiod_gs_hi[k]
+  x$area_flooded[k] <- x$area_flooded_hi[k]; x$max_run_days[k] <- x$max_run_days_hi[k]
+  x$hydro_measure[k] <- "high_tide"
+  x
 }
 daily$year <- as.integer(substr(daily$date, 1, 4))
 ann <- do.call(rbind, lapply(split(daily, list(daily$block_id, daily$year), drop = TRUE), function(d)
   cbind(d[1, c("transect", "block_id", "year")], summarise(d))))
-ann <- ann[order(ann$transect, ann$block_id, ann$year), ]
+ann <- headline(ann[order(ann$transect, ann$block_id, ann$year), ])
 write.csv(ann, file.path("data", "block_hydro_annual.csv"), row.names = FALSE)
 
 yr_end <- max(daily$year)
@@ -178,7 +206,7 @@ summ <- do.call(rbind, lapply(split(daily, daily$block_id), function(d) {
 }))
 summ <- merge(blk[, c("block_id", "from_m", "to_m", "area_ha", "z_mean_m", "z_min_m", "n_stems_t1", "n_stems_t2")],
               summ, by = "block_id")
-summ <- summ[order(match(summ$transect, geom$transect), summ$block_id, summ$period), ]
+summ <- headline(summ[order(match(summ$transect, geom$transect), summ$block_id, summ$period), ])
 write.csv(summ, file.path("data", "block_hydro_summary.csv"), row.names = FALSE)
 
 ## ---- checks and report -------------------------------------------------------
@@ -202,7 +230,7 @@ print(transform(calchk, hp_observed = round(hp_observed, 3), hp_hindcast = round
                 min_depth_observed_cm = round(min_depth_observed_cm, 1), min_depth_hindcast_cm = round(min_depth_hindcast_cm, 1)),
       row.names = FALSE)
 
-cat("\nBlock hydroperiod 1990-2018 (share of days with block-mean depth > 0):\n")
+cat(sprintf("\nBlock hydroperiod 1990-2018 (share of days with block-mean depth > 0; Lower measure: %s):\n", lower_measure))
 s <- summ[summ$period == "all", ]
 print(data.frame(block = s$block_id, from = s$from_m, to = s$to_m, z_mean = round(s$z_mean_m, 2),
                  depth = round(s$depth_mean_cm, 1), hp = round(s$hydroperiod, 3), hp_gs = round(s$hydroperiod_gs, 3),

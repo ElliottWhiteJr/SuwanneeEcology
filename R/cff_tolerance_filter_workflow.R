@@ -389,6 +389,14 @@ cat("\n[Stage A] Temporal beta diversity within transects (t1 vs t2):\n"); print
 
 ## 2a. Flooding descriptors in equal-length windows before each survey, with
 ##     hindcast uncertainty propagated by adding AR(1) errors scaled to wl_se.
+##     Lower uses its high-tide depth (wl_hi_cm) where hydro_daily.csv has it:
+##     Light et al.'s "inundated" points there are tidal, and daily means miss
+##     them. CFF_LOWER_HYDRO=mean keeps the daily mean.
+if ("wl_hi_cm" %in% names(dat$hydro) && Sys.getenv("CFF_LOWER_HYDRO", "high_tide") != "mean") {
+  k <- dat$hydro$transect == "Lower" & !is.na(dat$hydro$wl_hi_cm)
+  dat$hydro$wl_cm[k] <- dat$hydro$wl_hi_cm[k]
+  cat("\n[Stage 2] Lower flood metrics use high-tide depth (", sum(k), " days; CFF_LOWER_HYDRO=mean for daily means)\n", sep = "")
+}
 flood_metrics <- function(wl, date) {
   m <- as.integer(format(date, "%m")); fl <- wl > 0
   c(hydroperiod               = mean(fl),

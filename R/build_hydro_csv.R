@@ -88,6 +88,11 @@
 ##           at the wells; wl_basis = "wells"). The profile ends (upland edge,
 ##           natural levee, ~1.9 m) cannot be the well sites: that would put the
 ##           2017-18 water table above the river at Wilcox upstream.
+##           Well ground is lowered by the mean residual against Light et al.'s
+##           18 pool readings (1997-99; -11.1 cm), taken as a datum error at
+##           the unsurveyed wells (CFF_UPPER_OFFSET_CM overrides; 0 = profile).
+##   Lower high tide in hydro_daily.csv: wl_hi_cm, frac_flooded_hi (water =
+##           max(WSE, river daily high)); the workflow uses it for Lower.
 ##
 ##  wl_se: sqrt(prediction SE^2 + residual SD^2 + (SE of r_SLR * |t - t_ref|)^2
 ##              + (stage-reconstruction SD * dWSE/dG)^2), averaged over the ends.
@@ -98,6 +103,7 @@ r_slr_se_cm_yr <- as.numeric(Sys.getenv("CFF_SLR_SE",    "0.018"))  # Cedar Key:
 ck_msl_ngvd_cm <- as.numeric(Sys.getenv("CFF_CK_MSL_NGVD_CM", "17.4"))
 gr_datum_cm    <- suppressWarnings(as.numeric(Sys.getenv("CFF_GR_DATUM_CM", NA)))
 mid_offset_cm  <- suppressWarnings(as.numeric(Sys.getenv("CFF_MIDDLE_OFFSET_CM", NA)))
+up_offset_cm   <- suppressWarnings(as.numeric(Sys.getenv("CFF_UPPER_OFFSET_CM", NA)))
 lk_hi_offset_cm <- as.numeric(Sys.getenv("CFF_LK_HI_OFFSET_CM", "-5"))
 mid_river      <- Sys.getenv("CFF_MIDDLE_RIVER", "fowlers")   # "fowlers" (Light et al. method) or "wilcox"
 fb_datum_cm    <- suppressWarnings(as.numeric(Sys.getenv("CFF_FB_DATUM_CM", NA)))
@@ -129,7 +135,12 @@ g <- g[order(g$date), ]
 g$t <- as.numeric(format(g$date, "%Y")) + (as.numeric(format(g$date, "%j")) - 0.5) / 365.25
 g$lq <- log(g$Q_cms)
 
-## Wilcox stage, gaps filled from the stage-discharge rating
+## Wilcox stage, gaps filled from the stage-discharge rating. 1999-09-01 to
+## 09-28 is published (approved) about 0.7 m below the rating at steady
+## discharge and jumps back on 09-29; Light et al. 2002 (app. III) give normal
+## stage at Upper on 1999-09-08, so those days are treated as missing.
+wilcox_bad <- g$date >= as.Date("1999-09-01") & g$date <= as.Date("1999-09-28")
+g$stage_wr_cm[wilcox_bad] <- NA
 ok <- !is.na(g$stage_wr_cm) & !is.na(g$Q_cms)
 rating <- smooth.spline(g$lq[ok], g$stage_wr_cm[ok], df = 8)
 g$stage_filled <- is.na(g$stage_wr_cm)
@@ -247,6 +258,11 @@ lower <- data.frame(date = g$date, transect = "Lower", wl_cm = ps$wl_cm,
                     driver_reconstructed = g$G_reconstructed, wl_basis = "profile",
                     driver_extrapolated = outside_cal(ifelse(cal, w$lk, NA), Gw, g$G))
 lk_hi_cm <- g$Gh + gr_datum_cm + slr + lk_hi_offset_cm          # local daily high, cm NGVD29
+## Lower at the day's high tide: water = max(well-interpolated WSE, river daily high)
+f_lo <- pmin(1, pmax(0, (grid$Lower - pos_lo$dist_m[1]) / diff(pos_lo$dist_m)))
+dep_hi <- pmax(outer(wse1, 1 - f_lo) + outer(wse2, f_lo), lk_hi_cm / 100) -
+  matrix(zg$Lower, length(wse1), length(zg$Lower), byrow = TRUE)
+lower$wl_hi_cm <- 100 * rowMeans(dep_hi); lower$frac_flooded_hi <- rowMeans(dep_hi > 0)
 wse_lo <- data.frame(date = g$date, transect = "Lower", well1 = "HL1", d1_m = pos_lo$dist_m[1], wse1_m = wse1,
                      well2 = "HL2", d2_m = pos_lo$dist_m[2], wse2_m = wse2, river_hi_m = lk_hi_cm / 100)
 
@@ -319,11 +335,29 @@ if (!is.null(pos_up)) {
   cal <- !is.na(w$ms) & !is.na(Sw)
   u1 <- fit_end(ifelse(cal, 100 * pos_up$z_m[1] + w$ms_a, NA), Sw, g$S)
   u2 <- fit_end(ifelse(cal, 100 * pos_up$z_m[2] + w$ms_b, NA), Sw, g$S)
+  ## Well ground-elevation adjustment from Light et al.'s 1997-99 pool readings
+  ## at 307.9, 755 and 932 m (app. III): the profile ground at the wells puts
+  ## the hindcast ~11 cm above every pool reading, at all stages. The wells
+  ## have no surveyed elevation and the ground within 10 m of them varies by
+  ## 0.1-0.45 m, so the bias is taken as a datum error at the wells and both
+  ## the hindcast and the observed well WSE are shifted by it (no trend added).
+  up_off_n <- 0; up_off_se <- 0; up_off_src <- "none (0)"
+  if (!is.na(up_offset_cm)) { up_off_src <- "CFF_UPPER_OFFSET_CM"
+  } else if (file.exists(file.path("data", "light_app3_obs.csv"))) {
+    lu <- read.csv(file.path("data", "light_app3_obs.csv"), stringsAsFactors = FALSE)
+    lu <- lu[lu$site == "MS" & lu$kind == "wse" & !is.na(lu$wse_m), ]
+    iu <- match(as.Date(lu$date), g$date); fu <- pmin(1, pmax(0, (lu$dist_m - pos_up$dist_m[1]) / diff(pos_up$dist_m)))
+    r_up <- 100 * lu$wse_m - (u1$fit[iu] * (1 - fu) + u2$fit[iu] * fu); r_up <- r_up[!is.na(r_up)]
+    up_offset_cm <- mean(r_up); up_off_n <- length(r_up); up_off_se <- sd(r_up) / sqrt(up_off_n)
+    up_off_src <- sprintf("Light et al. pools at 307.9/755/932 m, %d readings", up_off_n)
+  } else up_offset_cm <- 0
+  u1$fit <- u1$fit + up_offset_cm; u2$fit <- u2$fit + up_offset_cm
+  zu <- pos_up$z_m + up_offset_cm / 100                     # adjusted well ground, m NGVD29
   ps <- profile_summary("Upper", u1$fit / 100, u2$fit / 100, pos_up$dist_m[1], pos_up$dist_m[2])
-  obs_up <- profile_summary("Upper", pos_up$z_m[1] + w$ms_a / 100, pos_up$z_m[2] + w$ms_b / 100,
+  obs_up <- profile_summary("Upper", zu[1] + w$ms_a / 100, zu[2] + w$ms_b / 100,
                             pos_up$dist_m[1], pos_up$dist_m[2])
   upper <- data.frame(date = g$date, transect = "Upper", wl_cm = ps$wl_cm,
-                      wl_se = (u1$se + u2$se) / 2, frac_flooded = ps$frac, wse_m = (u1$fit + u2$fit) / 200,
+                      wl_se = sqrt(((u1$se + u2$se) / 2)^2 + up_off_se^2), frac_flooded = ps$frac, wse_m = (u1$fit + u2$fit) / 200,
                       wl_observed_cm = obs_up$wl_cm[match(g$date, w$date)],
                       driver_reconstructed = g$stage_filled, wl_basis = "profile",
                       driver_extrapolated = outside_cal(ifelse(cal, w$ms, NA), Sw, g$S))
@@ -339,6 +373,7 @@ if (!is.null(pos_up)) {
   wse_up <- NULL; res_up <- resid(u$m); n_up <- u$n; r2_up <- summary(u$m)$r.squared
 }
 
+for (nm in c("wl_hi_cm", "frac_flooded_hi")) { upper[[nm]] <- NA_real_; middle[[nm]] <- NA_real_ }
 hydro <- rbind(upper, middle, lower)
 hydro <- hydro[!is.na(hydro$wl_cm), ]
 wse <- rbind(wse_up, wse_mi, wse_lo); wse <- wse[!is.na(wse$wse1_m), ]
@@ -354,6 +389,7 @@ smry <- data.frame(
   n_cal_days = c(n_up, off_n, e1$n),
   r2 = c(r2_up, summary(ret_fit)$r.squared, mean(c(r2(e1$m), r2(e2$m)))),
   lag1_resid_ar = c(acf(res_up, plot = FALSE)$acf[2], gr_res_ar, acf(res_lo, plot = FALSE)$acf[2]),
+  well_ground_adj_cm = c(if (is.null(pos_up) || is.na(up_offset_cm)) 0 else up_offset_cm, NA, 0),
   pct_days_driver_reconstructed = c(100 * mean(upper$driver_reconstructed), 100 * mean(hi_rec), 100 * mean(g$G_reconstructed)))
 write.csv(smry, file.path("data", "hydro_model_summary.csv"), row.names = FALSE)
 
@@ -372,7 +408,10 @@ cat(sprintf("Middle (%s): daily high weight %.3f Gopher River, %.3f Wilcox; rete
             mid_river, ifelse(mid_river == "fowlers", w_fb, w_gr), ifelse(mid_river == "fowlers", 0, 1 - w_gr), nrow(ret), summary(ret_fit)$r.squared, ret_sigma, z_ref, mid_offset_cm, off_se, off_src))
 cat(sprintf("Lower: HL1 at %.1f m (ground %.2f m), HL2 at %.1f m (ground %.2f m); profile mean %.2f m; R2 %.3f / %.3f; r with Gopher River %.2f / %.2f\n",
             pos_lo$dist_m[1], pos_lo$z_m[1], pos_lo$dist_m[2], pos_lo$z_m[2], mean(zg$Lower), r2(e1$m), r2(e2$m), cor_gr[1], cor_gr[2]))
-if (upper$wl_basis[1] == "wells") cat("Upper: well-referenced (MS1/MS2 positions not yet entered)\n")
+if (upper$wl_basis[1] == "wells") cat("Upper: well-referenced (MS1/MS2 positions not yet entered)\n") else
+  cat(sprintf("Upper: well ground adjusted %.1f +/- %.1f cm (%s); MS1 %.3f m, MS2 %.3f m\n", up_offset_cm, up_off_se, up_off_src, zu[1], zu[2]))
+cat(sprintf("Lower at high tide: profile-mean depth %.1f cm, hydroperiod %.2f (daily mean: %.2f)\n",
+            mean(lower$wl_hi_cm), mean(lower$wl_hi_cm > 0), mean(lower$wl_cm > 0)))
 cat("\nWrote", file.path("data", out_name), "\n"); print(smry, digits = 3, row.names = FALSE)
 cat("\nHindcast 1990-2018: mean +/- SD of wl_cm, hydroperiod (share of days wl_cm > 0), mean share of transect flooded:\n")
 print(do.call(rbind, lapply(split(hydro, hydro$transect), function(h) data.frame(
