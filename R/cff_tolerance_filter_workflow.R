@@ -127,7 +127,8 @@ if (!years_confirmed)
 ##   date, transect, wl_cm (relative to ground surface), wl_se (prediction SE)
 ## gage_daily.csv
 ##   date, Q_cms (Wilcox discharge), sal_gr_ppt (Gopher River salinity, NA
-##   outside its record), sl_cm (Cedar Key water level anomaly)
+##   outside its record), sal_wp_ppt (West Pass at Suwannee salinity, 1995-2000;
+##   optional), sl_cm (Cedar Key water level anomaly)
 ## wells_daily.csv
 ##   date, transect, sal_ppt (daily mean groundwater salinity, ppt; mean of the
 ##   two wells at opposite ends of the transect, see R/build_wells_csv.R)
@@ -222,7 +223,9 @@ simulate_cff <- function(transects, scenario = c("salinity", "succession")) {
     data.frame(date = dates, transect = "Lower",  wl_cm = -4 + 0.6 * sl + 3 * (logQ - 5.5) + ar(nd, 6, 0.7), wl_se = 5))
   sal_gr <- exp(-2 - 0.9 * (logQ - 5.5) + 0.01 * sl + ar(nd, 0.4, 0.8))
   sal_gr[dates < as.Date("1999-06-24") | dates > as.Date("2015-09-30")] <- NA
-  gage <- data.frame(date = dates, Q_cms = exp(logQ), sal_gr_ppt = sal_gr, sl_cm = sl)
+  sal_wp <- exp(-0.2 - 1.1 * (logQ - 5.5) + 0.015 * sl + ar(nd, 0.5, 0.8))   # West Pass: saltier, same drivers
+  sal_wp[dates < as.Date("1995-08-24") | dates > as.Date("2000-10-24")] <- NA
+  gage <- data.frame(date = dates, Q_cms = exp(logQ), sal_gr_ppt = sal_gr, sal_wp_ppt = sal_wp, sl_cm = sl)
   wl <- dates >= as.Date("2016-06-01") & dates <= as.Date("2018-07-31")
   wu <- dates >= as.Date("2017-05-01") & dates <= as.Date("2018-07-31")
   wells <- rbind(
@@ -480,6 +483,41 @@ cat(sprintf("\n[Stage 2c] River salinity model R2 = %.2f; %.1f%% of hindcast day
 ## NOTE: residuals are autocorrelated, so lm() standard errors are too small.
 ## Use the model for prediction only; for inference, block-bootstrap by year.
 
+## West Pass at Suwannee (rkm ~5, ~0.7 km from the Lower transect) recorded
+## salinity in 1995-2000, the years around the original survey, which the
+## Gopher River record (from 1999) misses. The same bridge is fitted there
+## and gives a second river index, closer to Lower. The two records overlap
+## for ~16 months (1999-06 to 2000-10), which checks that they agree.
+if ("sal_wp_ppt" %in% names(g) && sum(!is.na(g$sal_wp_ppt)) > 365) {
+  m_river_wp <- lm(log(sal_wp_ppt + 0.01) ~ logQ30 + sl_cm, data = g)
+  g$river_sal_index_wp <- exp(predict(m_river_wp, newdata = g)) - 0.01
+  cal_wp <- range(model.frame(m_river_wp)$logQ30)
+  both <- !is.na(g$sal_wp_ppt) & !is.na(g$sal_gr_ppt)
+  ## out of sample: does the Gopher River bridge (fit 1999-2015) track West
+  ## Pass salinity before the Gopher River record starts?
+  pre <- !is.na(g$sal_wp_ppt) & g$date < min(g$date[!is.na(g$sal_gr_ppt)]) & !is.na(g$river_sal_index)
+  river_overlap <- data.frame(
+    days = sum(both),
+    cor_observed_log = cor(log(g$sal_wp_ppt[both] + 0.01), log(g$sal_gr_ppt[both] + 0.01)),
+    ratio_wp_to_gr = mean(g$sal_wp_ppt[both]) / mean(g$sal_gr_ppt[both]),
+    n_pre1999 = sum(pre),
+    cor_gr_index_vs_wp_pre1999 = cor(log(g$river_sal_index[pre] + 0.01), log(g$sal_wp_ppt[pre] + 0.01)),
+    coef_logQ30_gr = coef(m_river)[["logQ30"]], coef_logQ30_wp = coef(m_river_wp)[["logQ30"]],
+    coef_sl_gr = coef(m_river)[["sl_cm"]], coef_sl_wp = coef(m_river_wp)[["sl_cm"]])
+  results$river_salinity_overlap <- river_overlap
+  cat(sprintf("[Stage 2c] West Pass salinity model R2 = %.2f (n days = %d, %s to %s); %.1f%% of hindcast days outside its calibrated discharge range\n",
+              summary(m_river_wp)$r.squared, nobs(m_river_wp),
+              format(min(g$date[!is.na(g$sal_wp_ppt)])), format(max(g$date[!is.na(g$sal_wp_ppt)])),
+              100 * mean(g$logQ30 < cal_wp[1] | g$logQ30 > cal_wp[2], na.rm = TRUE)))
+  cat(sprintf("[Stage 2c] West Pass vs Gopher River, %d overlapping days: r(log salinity) = %.2f, West Pass %.1fx saltier\n",
+              river_overlap$days, river_overlap$cor_observed_log, river_overlap$ratio_wp_to_gr))
+  cat(sprintf("[Stage 2c] Out of sample: Gopher River index vs observed West Pass salinity before the Gopher River record (%d days): r(log) = %.2f\n",
+              river_overlap$n_pre1999, river_overlap$cor_gr_index_vs_wp_pre1999))
+  cat(sprintf("[Stage 2c] Bridge coefficients, Gopher River vs West Pass: logQ30 %.2f vs %.2f; sea level %.4f vs %.4f per cm.\n",
+              river_overlap$coef_logQ30_gr, river_overlap$coef_logQ30_wp, river_overlap$coef_sl_gr, river_overlap$coef_sl_wp))
+  cat("[Stage 2c] Both indices are log-linear in the same two drivers, so they share one shape over 1990-2018 (r ~ 1); West Pass adds calibration data near Lower and around t1, not an independent trend.\n")
+}
+
 gw_models <- list()
 for (t in unique(dat$wells$transect)) {
   w <- merge(dat$wells[dat$wells$transect == t, ], g[, c("date", "logQ30", "sl_cm")], by = "date")
@@ -494,7 +532,7 @@ for (t in unique(dat$wells$transect)) {
 sal_annual <- g |>
   mutate(year = as.integer(format(date, "%Y"))) |>
   group_by(year) |>
-  summarise(across(c(river_sal_index, starts_with("gw_sal_index")), ~ mean(.x, na.rm = TRUE)))
+  summarise(across(c(starts_with("river_sal_index"), starts_with("gw_sal_index")), ~ mean(.x, na.rm = TRUE)))
 sal_trends <- sal_annual |>
   pivot_longer(-year, names_to = "index") |>
   group_by(index) |>

@@ -19,6 +19,11 @@
 ##                 before 2026); NA before 2007-10-01 and on days with < 80 of 96
 ##                 readings
 ##    stage_gr_n   instantaneous readings behind stage_gr_cm
+##    sal_wp_ppt   West Pass at Suwannee (USGS 291930083082800, ~0.7 km from the
+##                 Lower transect) daily mean salinity (00480), mean of the
+##                 sensors reporting; 1995-08-24 to 2000-10-24 (single sensor
+##                 to 1999-04, top and bottom from 1999-03)
+##    sal_wp_n     number of sensors in sal_wp_ppt
 ##    sc_gr_uScm   Gopher River daily mean specific conductance (00095, uS/cm at
 ##                 25 C), mean of top and bottom; this record continues past
 ##                 2015 and overlaps the transect wells
@@ -68,6 +73,7 @@ q   <- usgs_dv("02323500", "00060")
 st  <- usgs_dv("02323500", "00065")
 sal <- sensor_mean(usgs_dv("02323592", "00480"))
 sc  <- sensor_mean(usgs_dv("02323592", "00095"))
+wps <- sensor_mean(usgs_dv("291930083082800", "00480"))
 stopifnot(ncol(q) == 2)
 
 ## ---- Gopher River instantaneous gage height, one request per year -------------
@@ -109,6 +115,8 @@ g$sal_gr_ppt <- sal$value[match(g$date, sal$date)]
 g$sal_gr_n   <- ifelse(is.na(g$sal_gr_ppt), 0L, sal$n[match(g$date, sal$date)])
 g$stage_gr_cm <- gr_st$cm[match(g$date, gr_st$date)]
 g$stage_gr_n  <- gr_st$n[match(g$date, gr_st$date)]
+g$sal_wp_ppt <- wps$value[match(g$date, wps$date)]
+g$sal_wp_n   <- ifelse(is.na(g$sal_wp_ppt), 0L, wps$n[match(g$date, wps$date)])
 g$sc_gr_uScm <- sc$value[match(g$date, sc$date)]
 g$sl_cm      <- sl$sl_cm[match(g$date, sl$date)]
 g$sl_n_hours <- sl$sl_n_hours[match(g$date, sl$date)]
@@ -117,5 +125,5 @@ write.csv(g, file.path("data", "gage_daily.csv"), row.names = FALSE)
 cat("Wrote data/gage_daily.csv:", nrow(g), "days\n")
 cov <- function(x) sprintf("%d days (%.0f%%), %s to %s", sum(!is.na(x)), 100 * mean(!is.na(x)),
                            format(min(g$date[!is.na(x)])), format(max(g$date[!is.na(x)])))
-for (v in c("Q_cms", "stage_wr_cm", "stage_gr_cm", "sal_gr_ppt", "sc_gr_uScm", "sl_cm")) cat(sprintf("  %-11s %s\n", v, cov(g[[v]])))
-print(summary(g[, c("Q_cms", "sal_gr_ppt", "sc_gr_uScm", "sl_cm")]))
+for (v in c("Q_cms", "stage_wr_cm", "stage_gr_cm", "sal_gr_ppt", "sal_wp_ppt", "sc_gr_uScm", "sl_cm")) cat(sprintf("  %-11s %s\n", v, cov(g[[v]])))
+print(summary(g[, c("Q_cms", "sal_gr_ppt", "sal_wp_ppt", "sc_gr_uScm", "sl_cm")]))
