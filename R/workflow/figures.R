@@ -46,3 +46,27 @@ p4 <- iv_ratio_test |>
        y = "Change in log Riverine:Tidal IV ratio (t2 - t1)",
        title = "Stage 6f: cluster IV ratio change with 95% block-bootstrap CI")
 ggsave(file.path(out_dir, "fig_stage6f_iv_ratio.png"), p4, width = 6, height = 4.5, dpi = 200)
+
+## Stage 7f: distribution of species effects
+if (!is.null(results$species_effects)) {
+  se7 <- results$species_effects
+  se7$label <- ifelse(rank(-abs(se7$own_effect / se7$own_SE)) <= 6 | rank(-abs(se7$d_sal_c_contrast)) <= 3, se7$species, "")
+  p5 <- ggplot(se7, aes(ba_share, own_effect)) +
+    geom_hline(yintercept = 0, colour = "grey50") +
+    geom_pointrange(aes(ymin = own_effect - 1.96 * own_SE, ymax = own_effect + 1.96 * own_SE,
+                        colour = factor(salinity)), size = .3) +
+    geom_text(aes(label = label), size = 2.8, nudge_x = .006, hjust = 0) +
+    scale_x_continuous(labels = scales::percent) +
+    labs(x = "Share of pool t1 basal area", y = "Log-hazard departure from tolerance prediction",
+         colour = "Salinity\nscore", title = "Stage 7f: each species' own mortality departure (95% CI)")
+  ggsave(file.path(out_dir, "fig_stage7f_species_effects.png"), p5, width = 7, height = 4.5, dpi = 200)
+  p6 <- se7 |> select(species, ba_share, d_sal_c_contrast, d_shade_c_contrast, d_flood_c_contrast) |>
+    pivot_longer(starts_with("d_"), names_to = "contrast", values_to = "change") |>
+    mutate(contrast = sub("d_(.*)_c_contrast", "\\1", contrast),
+           species = factor(species, levels = se7$species[order(se7$ba_share)])) |>
+    ggplot(aes(change, species)) + geom_vline(xintercept = 0, colour = "grey50") +
+    geom_col(width = .7) + facet_wrap(~ contrast) +
+    labs(x = "Change in coast-minus-upstream mortality contrast with the species' survival free by transect",
+         y = NULL, title = "Stage 7f: how much each species carries the tolerance contrasts")
+  ggsave(file.path(out_dir, "fig_stage7f_contrast_leverage.png"), p6, width = 8, height = 6, dpi = 200)
+}

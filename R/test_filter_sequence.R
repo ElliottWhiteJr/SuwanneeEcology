@@ -50,7 +50,8 @@
 ##           data/light_transects.csv
 ##  Outputs: data/filter_sequence.csv (one row per community x coding),
 ##           data/filter_sequence_orders.csv (sequential fits, every order),
-##           data/filter_sequence_gradient.csv (Spearman vs river km)
+##           data/filter_sequence_gradient.csv (Spearman vs river km),
+##           data/filter_sequence_gradient_jackknife.csv (the same, leaving out each species)
 ##  Run:     Rscript R/test_filter_sequence.R   (CFF_N_PERM, default 999)
 ## =============================================================================
 
@@ -206,6 +207,36 @@ grad$prediction <- c(share_flood = "+ (upstream)", share_shade = "+ (upstream)",
                      R_full = "", gap_drawn = "")[grad$statistic]
 write.csv(grad, file.path("data", "filter_sequence_gradient.csv"), row.names = FALSE)
 
+## ---- Leave-one-species-out on the Figure 1B gradient --------------------------------
+## Each scored species is removed from Light's 12 communities in turn (pool and
+## prior rebuilt without it) and the combined fit, Shapley shares and lambdas
+## are refitted (no permutations). Rho is the Spearman correlation with river
+## km; d_rho is the change from the all-species value. Large |d_rho| marks a
+## species that carries the gradient (e.g. Taxodium at CF for salinity).
+grad_stats <- function(M, rkm, Tr) {
+  keep <- rowSums(M) > 0; M <- M[keep, , drop = FALSE]; rkm <- rkm[keep]
+  P <- M / rowSums(M); Ts <- scale(Tr); colnames(Ts) <- axes
+  prior <- colSums(M); prior <- (prior + 1e-6 * sum(prior)) / sum(prior + 1e-6 * sum(prior))
+  x <- t(sapply(seq_len(nrow(P)), function(i) {
+    R <- subset_R(P[i, ], Ts, prior); phi <- shapley(R)
+    f <- maxent_fit(colSums(P[i, ] * Ts), Ts, prior)
+    c(setNames(phi / R[["123"]], paste0("share_", axes)), setNames(f$lambda, paste0("lambda_", axes)))
+  }))
+  apply(x, 2, function(v) suppressWarnings(cor(rkm, v, method = "spearman")))
+}
+Tr_l <- traitmat(pool_l, codings[["darst_floor"]])
+g0 <- grad_stats(M_l, meta_l$rkm, Tr_l)
+ba_l <- colSums(M_l) / sum(M_l)
+grad_jack <- do.call(rbind, c(list(data.frame(dropped = "(none)", ba_share = NA, salinity = NA, t(g0))),
+  lapply(pool_l[ba_l[pool_l] >= 0.005], function(sp) {
+    k <- pool_l != sp
+    data.frame(dropped = sp, ba_share = unname(ba_l[sp]), salinity = Tr_l[sp, "salinity"],
+               t(grad_stats(M_l[, k, drop = FALSE], meta_l$rkm, Tr_l[k, , drop = FALSE])))
+  })))
+for (v in names(g0)) grad_jack[[paste0("d_", v)]] <- grad_jack[[v]] - g0[[v]]
+grad_jack <- grad_jack[order(-abs(grad_jack$d_lambda_salinity)), ]; rownames(grad_jack) <- NULL
+write.csv(grad_jack, file.path("data", "filter_sequence_gradient_jackknife.csv"), row.names = FALSE)
+
 ## ---- report -----------------------------------------------------------------------
 for (cd in names(codings)) {
   x <- res[res$coding == cd, ]
@@ -219,4 +250,8 @@ for (cd in names(codings)) {
 }
 cat("\nFigure 1B across the 12 Light transects (Spearman with river km; + = larger upstream):\n")
 print(transform(grad, rho = round(rho, 2), p_two_sided = round(p_two_sided, 4)), row.names = FALSE)
-cat("\nWrote data/filter_sequence.csv, filter_sequence_orders.csv, filter_sequence_gradient.csv\n")
+cat("\nLeave-one-species-out on the gradient (Darst floor; species >= 0.5% of basal area; Spearman rho with rkm, largest salinity-lambda change first):\n")
+print(head(transform(grad_jack[, c("dropped", "ba_share", "salinity", "share_flood", "share_shade", "share_salinity",
+                                   "lambda_flood", "lambda_shade", "lambda_salinity")],
+                     ba_share = round(ba_share, 3)), 12), digits = 2, row.names = FALSE)
+cat("\nWrote data/filter_sequence.csv, filter_sequence_orders.csv, filter_sequence_gradient.csv, filter_sequence_gradient_jackknife.csv\n")
