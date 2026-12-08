@@ -114,6 +114,16 @@ if (SIMULATE) {
   for (k in c("hydro", "gage", "wells")) dat[[k]]$date <- as.Date(dat[[k]]$date)
   for (k in c("reloc_ambiguous", "multistem"))
     dat$trees[[k]] <- as.logical(dat$trees[[k]])
+  ## CFF_SALINITY_CODING=usda: the manuscript (USDA) salinity scores without the
+  ## Darst floor. The floor rests on where species grow, so it is partly
+  ## circular for a salinity-filter test. Before the floor no species had a
+  ## salinity range (all sources agreed), so min = max = the USDA score.
+  if (Sys.getenv("CFF_SALINITY_CODING", "darst") == "usda") {
+    stopifnot("salinity_usda" %in% names(dat$traits))
+    n_ch <- sum(dat$traits$salinity != dat$traits$salinity_usda)
+    dat$traits$salinity <- dat$traits$salinity_min <- dat$traits$salinity_max <- dat$traits$salinity_usda
+    cat("\nSalinity coding: USDA scores without the Darst floor (", n_ch, "species lowered).\n")
+  }
 }
 
 ## Basic integrity checks: every species needs tolerance scores, statuses must
