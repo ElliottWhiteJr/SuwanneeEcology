@@ -192,6 +192,8 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 - **When a model and a real record disagree, the real record decides.** The Stage 2 precondition rests on the observed gage record (Stage 2d), not on the hindcast alone.
 - **Salinity:** Darst field groups are minimum salinity scores.
 
+**Current real-data results on blocks** (full run, Darst salinity floor): Stage 5d flood × block hydroperiod in mortality −1.84 ± 0.69 (p 0.008; flood-tolerant species die less in wetter blocks), same sign dropping any one transect (without Upper −1.59, p 0.09; without Middle −2.12, p 0.008; without Lower −2.05, p 0.03), no effect on growth; matches the full-river model (`R/build_full_resurvey.R`). Stage 5a salinity coast-minus-upstream −0.37 (p 0.20). Stage 6a selects 3 assemblages (30 m segments: 4). Stage 6c salinity CWM shift: Middle +0.33 (p 0.03), Upper +0.02 (p 0.26; was p 0.04 on segments), Lower +0.28 (5 blocks, p 0.25); 6e Lower minus Upper +0.26 (95% 0.15–0.44).
+
 ## Design constraints — do not overclaim
 
 - **Only three transects and two surveys.** Transect is a fixed 3-level factor. Models can show that filter strength differs among the three positions, but cannot separate environment from site identity. Never treat transect-level environmental variables as continuous predictors with real replication.
