@@ -44,6 +44,8 @@
 ##  CLAUDE.md, Upper caveat), so its dry runs there are lower bounds; days with
 ##  the driver outside its calibrated range are counted (n_extrapolated). The
 ##  salinity index is relative exposure at Gopher River, not at the transects.
+##  Lower only: groundwater salinity hindcast (data/gw_salinity_daily.csv,
+##  R/build_well_15min.R) median, largest 30-day mean and days above 1 ppt.
 ## =============================================================================
 
 surveys <- data.frame(transect = c("Upper", "Middle", "Lower"), t1 = 1996, t2 = c(2017, 2019, 2017))
@@ -115,6 +117,11 @@ m_river <- lm(log(sal_gr_ppt + 0.01) ~ logQ30 + sl_cm, data = g)               #
 g$sal_index <- exp(predict(m_river, newdata = g)) - 0.01
 sal_p90 <- unname(quantile(g$sal_gr_ppt, 0.90, na.rm = TRUE))
 roll30 <- function(x) as.numeric(stats::filter(x, rep(1 / 30, 30), sides = 1))
+## Lower groundwater salinity hindcast (leaky reservoir, R/build_well_15min.R)
+gwf <- file.path("data", "gw_salinity_daily.csv")
+if (file.exists(gwf)) { gw <- read.csv(gwf); g$gw_sal <- gw$gw_sal_ppt[match(g$date, as.Date(gw$date))]
+} else g$gw_sal <- NA_real_
+g$gw_sal30 <- roll30(g$gw_sal)
 g$sal_index30 <- roll30(g$sal_index); g$sal_gr30 <- roll30(g$sal_gr_ppt); g$sal_wp30 <- roll30(g$sal_wp_ppt)
 g <- merge(g, ql[, c("date", "Q_cms")], by = "date", all.x = TRUE, suffixes = c("", "_long"))
 
@@ -156,6 +163,9 @@ tr_ev <- do.call(rbind, lapply(seq_len(nrow(surveys)), function(i) {
                sal_index_longest_run_above_p90_d = max_run(x$sal_index > sal_p90),
                sal_gr_obs_days = sum(!is.na(x$sal_gr_ppt)), sal_gr_obs_max30_ppt = mx(x$sal_gr30),
                sal_wp_obs_days = sum(!is.na(x$sal_wp_ppt)), sal_wp_obs_max30_ppt = mx(x$sal_wp30),
+               gw_sal_median_ppt = if (s$transect == "Lower") median(x$gw_sal, na.rm = TRUE) else NA_real_,
+               gw_sal_max30_ppt = if (s$transect == "Lower") mx(x$gw_sal30) else NA_real_,
+               gw_sal_days_above_1ppt = if (s$transect == "Lower") sum(x$gw_sal > 1, na.rm = TRUE) else NA_real_,
                storm_summary(W[[w]]))
   }))
 }))

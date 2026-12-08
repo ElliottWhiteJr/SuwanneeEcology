@@ -75,7 +75,8 @@
 ##           data/light_app3_obs.csv). Light's soil observations at Middle are not
 ##           used in the fit and serve as the check (tools/transcribe_light_app3.py).
 ##   Lower high tide: river_hi_m in hydro_wse_daily.csv = Gopher River daily high
-##           (detrended + r_SLR) + datum + CFF_LK_HI_OFFSET_CM (default -5 cm:
+##           (detrended + r_SLR) + datum + offset (CFF_LK_HI_OFFSET_CM, else the
+##           15-min well calibration in data/well_15min_summary.csv, else -5 cm:
 ##           Light app. I median daily high 0.68 m at Gopher River, 0.62 m at Upper
 ##           West Pass, the Lower transect lies between). R/build_block_hydro.R
 ##           uses it for high-tide flooding, which daily means miss.
@@ -104,7 +105,19 @@ ck_msl_ngvd_cm <- as.numeric(Sys.getenv("CFF_CK_MSL_NGVD_CM", "17.4"))
 gr_datum_cm    <- suppressWarnings(as.numeric(Sys.getenv("CFF_GR_DATUM_CM", NA)))
 mid_offset_cm  <- suppressWarnings(as.numeric(Sys.getenv("CFF_MIDDLE_OFFSET_CM", NA)))
 up_offset_cm   <- suppressWarnings(as.numeric(Sys.getenv("CFF_UPPER_OFFSET_CM", NA)))
-lk_hi_offset_cm <- as.numeric(Sys.getenv("CFF_LK_HI_OFFSET_CM", "-5"))
+## Lower high-tide offset (local daily high = Gopher River daily high + offset):
+## CFF_LK_HI_OFFSET_CM, else the 15-min well calibration (R/build_well_15min.R,
+## data/well_15min_summary.csv: the offset at which "river high above ground"
+## best matches the wells' own daily maximum above ground), else -5 cm.
+lk_hi_offset_cm <- suppressWarnings(as.numeric(Sys.getenv("CFF_LK_HI_OFFSET_CM", NA)))
+lk_hi_offset_src <- "CFF_LK_HI_OFFSET_CM"
+if (is.na(lk_hi_offset_cm)) {
+  f15 <- file.path("data", "well_15min_summary.csv")
+  v15 <- if (file.exists(f15)) { q <- read.csv(f15, stringsAsFactors = FALSE); as.numeric(q$value[q$key == "lk_hi_offset_cm"]) } else numeric(0)
+  if (length(v15) == 1 && !is.na(v15)) { lk_hi_offset_cm <- v15; lk_hi_offset_src <- "15-min well calibration" }
+  else { lk_hi_offset_cm <- -5; lk_hi_offset_src <- "default (Light app. I)" }
+}
+cat(sprintf("Lower high-tide offset: %+.1f cm (%s)\n", lk_hi_offset_cm, lk_hi_offset_src))
 mid_river      <- Sys.getenv("CFF_MIDDLE_RIVER", "fowlers")   # "fowlers" (Light et al. method) or "wilcox"
 fb_datum_cm    <- suppressWarnings(as.numeric(Sys.getenv("CFF_FB_DATUM_CM", NA)))
 light_tk_mdh_cm <- 78    # Light et al. 2002 app. I: median daily high at TK (rkm 19.90), 1986-99, m above sea level x 100
@@ -390,7 +403,8 @@ smry <- data.frame(
   r2 = c(r2_up, summary(ret_fit)$r.squared, mean(c(r2(e1$m), r2(e2$m)))),
   lag1_resid_ar = c(acf(res_up, plot = FALSE)$acf[2], gr_res_ar, acf(res_lo, plot = FALSE)$acf[2]),
   well_ground_adj_cm = c(if (is.null(pos_up) || is.na(up_offset_cm)) 0 else up_offset_cm, NA, 0),
-  pct_days_driver_reconstructed = c(100 * mean(upper$driver_reconstructed), 100 * mean(hi_rec), 100 * mean(g$G_reconstructed)))
+  pct_days_driver_reconstructed = c(100 * mean(upper$driver_reconstructed), 100 * mean(hi_rec), 100 * mean(g$G_reconstructed)),
+  lk_hi_offset_cm = c(NA, NA, lk_hi_offset_cm))
 write.csv(smry, file.path("data", "hydro_model_summary.csv"), row.names = FALSE)
 
 cat(sprintf("Wilcox stage: %d days filled from the rating (rating R2 = %.3f)\n", sum(g$stage_filled), rating_r2))

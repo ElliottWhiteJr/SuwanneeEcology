@@ -25,7 +25,9 @@
 ##                            driver_reconstructed, driver_extrapolated,
 ##                            depth_hi_cm, frac_flooded_hi (Lower only: the same
 ##                            at the day's high tide, water = max(WSE, river
-##                            daily high river_hi_m); NA elsewhere)
+##                            daily high river_hi_m); NA elsewhere),
+##                            hours_flooded (Lower: belt-weighted hours above
+##                            ground, tide curve x the 15-min well scale)
 ##    block_hydro_annual.csv  per block x year: depth_mean_cm, depth_sd_cm,
 ##                            hydroperiod (share of days depth_cm > 0),
 ##                            hydroperiod_gs (same, growing season), area_flooded
@@ -36,7 +38,8 @@
 ##                            n_extrapolated (days with the driver outside its
 ##                            calibration range); hydroperiod_hi, area_flooded_hi
 ##                            (Lower: share of days depth_hi_cm > 0, mean
-##                            frac_flooded_hi); hydro_measure says which
+##                            frac_flooded_hi), hours_flooded_day(_gs) (Lower:
+##                            mean hours per day above ground); hydro_measure says which
 ##                            fills hydroperiod / hydroperiod_gs / area_flooded /
 ##                            max_run_days (Lower: high_tide unless
 ##                            CFF_LOWER_HYDRO=mean); daily means kept as *_mean
@@ -104,6 +107,15 @@ obs_wse <- function(well, dates) {
 }
 
 hi_transects <- "Lower"
+## Hours flooded per day at Lower (15-min well calibration, R/build_well_15min.R):
+## tide curve between the daily-mean WSE m and the daily high h at each grid
+## point, hours = s x 24 acos((z - m)/(h - m)) / pi, with scale s from
+## data/well_15min_summary.csv (1 if absent; CFF_FLOOD_HOURS_SCALE overrides).
+f15 <- file.path("data", "well_15min_summary.csv")
+q15 <- if (file.exists(f15)) read.csv(f15, stringsAsFactors = FALSE) else NULL
+hours_scale <- suppressWarnings(as.numeric(Sys.getenv("CFF_FLOOD_HOURS_SCALE", NA)))
+if (is.na(hours_scale)) hours_scale <- if (!is.null(q15) && any(q15$key == "flood_hours_scale")) q15$value[q15$key == "flood_hours_scale"] else 1
+tide_hours <- function(z, m, h) { A <- h - m; A[A < 1e-6] <- 1e-6; u <- (z - m) / A; u[u > 1] <- 1; u[u < -1] <- -1; 24 * acos(u) / pi }
 daily <- list(); calchk <- list()
 for (t in unique(blk$transect)) {
   w <- wse[wse$transect == t, ]
@@ -137,7 +149,11 @@ for (t in unique(blk$transect)) {
       dep_hi <- pmax(wl_mat, w$river_hi_m) - matrix(z, nrow(w), length(x), byrow = TRUE)
       daily[[b$block_id]]$depth_hi_cm <- 100 * drop(dep_hi %*% wt)
       daily[[b$block_id]]$frac_flooded_hi <- drop((dep_hi > 0) %*% wt)
-    } else { daily[[b$block_id]]$depth_hi_cm <- NA_real_; daily[[b$block_id]]$frac_flooded_hi <- NA_real_ }
+      Z <- matrix(z, nrow(w), length(x), byrow = TRUE)
+      hrs <- hours_scale * tide_hours(Z, wl_mat, pmax(wl_mat, w$river_hi_m))
+      daily[[b$block_id]]$hours_flooded <- drop(hrs %*% wt)
+    } else { daily[[b$block_id]]$depth_hi_cm <- NA_real_; daily[[b$block_id]]$frac_flooded_hi <- NA_real_
+             daily[[b$block_id]]$hours_flooded <- NA_real_ }
     o1 <- obs_wse(w$well1[ok][1], w$date); o2 <- obs_wse(w$well2[ok][1], w$date)
     k <- !is.na(o1) & !is.na(o2)
     if (any(k)) {
@@ -171,7 +187,9 @@ summarise <- function(d) {
              hydroperiod_hi = if (all(is.na(d$depth_hi_cm))) NA_real_ else mean(d$depth_hi_cm > 0, na.rm = TRUE),
              hydroperiod_gs_hi = if (all(is.na(d$depth_hi_cm))) NA_real_ else mean(d$depth_hi_cm[gs] > 0, na.rm = TRUE),
              area_flooded_hi = if (all(is.na(d$frac_flooded_hi))) NA_real_ else mean(d$frac_flooded_hi, na.rm = TRUE),
-             max_run_days_hi = if (all(is.na(d$depth_hi_cm))) NA_real_ else max_run(d$depth_hi_cm > 0))
+             max_run_days_hi = if (all(is.na(d$depth_hi_cm))) NA_real_ else max_run(d$depth_hi_cm > 0),
+             hours_flooded_day = if (all(is.na(d$hours_flooded))) NA_real_ else mean(d$hours_flooded, na.rm = TRUE),
+             hours_flooded_day_gs = if (all(is.na(d$hours_flooded))) NA_real_ else mean(d$hours_flooded[gs], na.rm = TRUE))
 }
 ## Headline flooding measure. Lower: high tide by default (CFF_LOWER_HYDRO=mean
 ## for daily means), since Light et al.'s "inundated" points there are tidal.

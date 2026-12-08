@@ -567,6 +567,23 @@ for (t in unique(dat$wells$transect)) {
   cat(sprintf("[Stage 2c] Groundwater salinity model, %s: R2 = %.2f (n days = %d)\n",
               t, summary(gw_models[[t]])$r.squared, nrow(w)))
 }
+## Lower: the leaky-reservoir hindcast fitted on the 15-min well record
+## (R/build_well_15min.R, data/gw_salinity_daily.csv) replaces the regression.
+## It carries memory (half-life ~50 days) and the Hermine surge pulse, which
+## the same-day regression on 30-day discharge and sea level cannot.
+gw_file <- file.path(data_dir, "gw_salinity_daily.csv")
+if (!SIMULATE && file.exists(gw_file) && "Lower" %in% names(gw_models)) {
+  gwr <- read.csv(gw_file); gwr$date <- as.Date(gwr$date)
+  w <- merge(dat$wells[dat$wells$transect == "Lower", ], gwr[, c("date", "gw_sal_ppt")], by = "date")
+  g$gw_sal_index_Lower_regression <- g$gw_sal_index_Lower
+  g$gw_sal_index_Lower <- gwr$gw_sal_ppt[match(g$date, gwr$date)]
+  results$gw_sal_lower_fit <- c(r2_regression = summary(gw_models[["Lower"]])$r.squared,
+                                r2_reservoir = cor(w$sal_ppt, w$gw_sal_ppt)^2,
+                                days_q_below_calibration = sum(gwr$q_below_calibration, na.rm = TRUE))
+  cat(sprintf("[Stage 2c] Lower groundwater salinity: reservoir hindcast replaces the regression (R2 on well days %.2f vs %.2f); %d days below the calibrated discharge range\n",
+              results$gw_sal_lower_fit[["r2_reservoir"]], results$gw_sal_lower_fit[["r2_regression"]],
+              results$gw_sal_lower_fit[["days_q_below_calibration"]]))
+}
 ## The Middle transect has no wells, so it has no groundwater index. Say so in
 ## the paper rather than borrowing one from a neighbouring transect.
 
