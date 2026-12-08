@@ -41,6 +41,13 @@
 ##    sl_hi_cm, sl_lo_cm  Cedar Key daily maximum / minimum hourly height (cm
 ##                 MSL); NA where sl_cm is NA. Hourly values miss the exact peak
 ##                 by a few cm.
+##
+##  Also writes data/wilcox_q_long.csv: date, Q_cms, Wilcox daily mean discharge
+##  over the whole record (1930-10-01 to 2019-12-31, through Middle's 2019
+##  resurvey). Discharge only: stage, salinity and tides stay 1990-2018. It is
+##  the long-term reference for the real-record precondition (R/build_hydro_events.R):
+##  Seavey et al. 2011 report a post-1995 drop in discharge per unit rainfall
+##  and a ~9-fold rise in low-flow months, attributed to water use.
 ## =============================================================================
 
 start <- as.Date("1990-01-01"); end <- as.Date("2018-12-31")
@@ -60,11 +67,11 @@ fetch <- function(url, file) {
 }
 
 ## ---- USGS daily values (RDB format) ----------------------------------------
-usgs_dv <- function(site, parm) {
+usgs_dv <- function(site, parm, from = start, to = end, tag = "") {
   url <- sprintf(paste0("https://waterservices.usgs.gov/nwis/dv/?format=rdb&sites=%s",
                         "&parameterCd=%s&statCd=00003&startDT=%s&endDT=%s&siteStatus=all"),
-                 site, parm, start, end)
-  lines <- readLines(fetch(url, sprintf("usgs_%s_%s.rdb", site, parm)), warn = FALSE)
+                 site, parm, from, to)
+  lines <- readLines(fetch(url, sprintf("usgs_%s_%s%s.rdb", site, parm, tag)), warn = FALSE)
   lines <- lines[!startsWith(lines, "#")]
   if (length(lines) < 3) return(NULL)
   d <- read.delim(text = paste(lines[-2], collapse = "\n"), colClasses = "character")
@@ -85,6 +92,16 @@ sal <- sensor_mean(usgs_dv("02323592", "00480"))
 sc  <- sensor_mean(usgs_dv("02323592", "00095"))
 wps <- sensor_mean(usgs_dv("291930083082800", "00480"))
 stopifnot(ncol(q) == 2)
+q_long <- usgs_dv("02323500", "00060", from = as.Date("1930-01-01"), to = as.Date("2019-12-31"), tag = "_long")
+stopifnot(ncol(q_long) == 2)
+q_long <- data.frame(date = q_long$date, Q_cms = q_long[[2]] * 0.0283168)
+q_long <- q_long[!is.na(q_long$Q_cms), ]
+## the 1990-2018 series must be the same record
+chk <- merge(q_long, data.frame(date = q$date, Q1 = q[[2]] * 0.0283168), by = "date")
+stopifnot(nrow(chk) > 10000, max(abs(chk$Q_cms - chk$Q1), na.rm = TRUE) < 1e-6)
+write.csv(q_long, file.path("data", "wilcox_q_long.csv"), row.names = FALSE)
+cat(sprintf("Wrote data/wilcox_q_long.csv: %d days, %s to %s\n", nrow(q_long),
+            format(min(q_long$date)), format(max(q_long$date))))
 
 ## ---- Gopher River instantaneous gage height, one request per year -------------
 usgs_iv_year <- function(site, parm, y) {

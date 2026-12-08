@@ -551,6 +551,28 @@ print(as.data.frame(bind_rows(flood_trends |> rename(series = metric),
                               sal_trends |> mutate(transect = "river/gw") |> rename(series = index))),
       digits = 3, row.names = FALSE)
 
+## 2d. Real-record precondition and pulse events (R/build_hydro_events.R). The
+##     full Wilcox discharge record (1931 on) is the reference: when the
+##     hindcast and the gage record disagree, the gage record decides. Pulse
+##     events (largest surge, longest low-flow run, salinity-index pulses, and
+##     per block the deepest water and longest flooded/dry runs) are reported
+##     beside the window means of 2a, which smooth them out.
+ev_files <- file.path(data_dir, c("discharge_regime.csv", "transect_hydro_events.csv", "block_hydro_events.csv"))
+if (!SIMULATE && all(file.exists(ev_files))) {
+  results$discharge_regime <- read.csv(ev_files[1], stringsAsFactors = FALSE)
+  results$transect_events  <- read.csv(ev_files[2], stringsAsFactors = FALSE)
+  results$block_events     <- read.csv(ev_files[3], stringsAsFactors = FALSE)
+  cat("\n[Stage 2d] Wilcox discharge regime, full record (reference 1931-1994):\n")
+  print(results$discharge_regime[, c("transect", "window", "years", "mean_Q_cms", "share_below_ref_q10",
+                                     "low_months_per_yr", "longest_low_flow_run_d",
+                                     "rank_of_mean_among_equal_windows", "n_equal_windows", "p_low_months_vs_ref")],
+        digits = 3, row.names = FALSE)
+  cat("\n[Stage 2d] Pulse events per transect and window:\n")
+  print(results$transect_events[, c("transect", "window", "surge_max_cm", "surge_date", "longest_low_flow_run_d",
+                                    "sal_index_max30_ppt", "sal_index_longest_run_above_p90_d")],
+        digits = 3, row.names = FALSE)
+} else if (!SIMULATE) cat("\n[Stage 2d] Run R/build_hydro_events.R for the long-record precondition and pulse events.\n")
+
 ## =============================================================================
 ## STAGE 3. THE FILTER AXES  (are the three tolerances usable filters?)
 ## =============================================================================
