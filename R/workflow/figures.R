@@ -1,0 +1,48 @@
+## Figures
+## Sourced in order by R/cff_tolerance_filter_workflow.R; uses objects from the earlier files.
+
+## =============================================================================
+## FIGURES
+## =============================================================================
+theme_set(theme_bw(base_size = 11))
+
+p1 <- ses_seg |> filter(metric == "CWM") |>
+  ggplot(aes(transect, ses, fill = survey)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_hline(yintercept = c(-1.96, 1.96), linetype = 3, colour = "grey50") +
+  geom_boxplot(outlier.shape = NA, alpha = .6) +
+  geom_point(position = position_jitterdodge(jitter.width = .15), size = 1, alpha = .6) +
+  facet_wrap(~ trait) +
+  labs(x = NULL, y = "SES of community-weighted tolerance",
+       title = "Stage 4: filter strength by position and survey")
+ggsave(file.path(out_dir, "fig_stage4_ses.png"), p1, width = 8, height = 3.5, dpi = 200)
+
+p2 <- mort_slopes |> filter(term %in% lev) |>
+  mutate(term = factor(term, levels = lev)) |>
+  ggplot(aes(term, slope)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_pointrange(aes(ymin = lo95, ymax = hi95)) +
+  facet_wrap(~ trait) +
+  labs(x = NULL, y = "log annual-hazard slope per tolerance unit",
+       title = "Stage 5: demographic filter selectivity (negative = filter acting)")
+ggsave(file.path(out_dir, "fig_stage5_mortality_filters.png"), p2, width = 8, height = 3.5, dpi = 200)
+
+p3 <- ggplot(delta, aes(salinity_t1, shade_t1)) +
+  geom_segment(aes(xend = salinity_t2, yend = shade_t2, colour = transect),
+               arrow = arrow(length = unit(0.12, "cm"))) +
+  labs(x = "Community-weighted salinity tolerance", y = "Community-weighted shade tolerance",
+       colour = NULL, title = "Stage 6: segment trajectories t1 -> t2 (Panel B pathways)")
+ggsave(file.path(out_dir, "fig_stage6_trajectories.png"), p3, width = 6, height = 4.5, dpi = 200)
+
+p4 <- iv_ratio_test |>
+  mutate(rkm = transects$rkm[match(transect, transects$transect)]) |>
+  ggplot(aes(rkm, change_log_ratio)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_pointrange(aes(ymin = lo95, ymax = hi95)) +
+  geom_text(aes(label = sprintf("%s\nperm p = %.2f", transect, p_perm_decline)),
+            nudge_x = 2.5, hjust = 0, size = 3) +
+  scale_x_continuous(limits = c(0, 52)) +
+  labs(x = "Distance from river mouth (rkm)",
+       y = "Change in log Riverine:Tidal IV ratio (t2 - t1)",
+       title = "Stage 6f: cluster IV ratio change with 95% block-bootstrap CI")
+ggsave(file.path(out_dir, "fig_stage6f_iv_ratio.png"), p4, width = 6, height = 4.5, dpi = 200)
