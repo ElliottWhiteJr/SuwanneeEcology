@@ -3,3 +3,4 @@ data/*
 cff_outputs/
 .Rhistory
 .RData
+__pycache__/
