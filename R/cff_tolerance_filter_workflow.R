@@ -272,8 +272,12 @@ prep_trees <- function(trees, transects, seg_len, include_multistem = FALSE) {
   ## that imbalance rather than letting pooled statistics hide it.
   n_seg   <- pmax(1, round(tr$length_m / seg_len))
   eff_len <- tr$length_m / n_seg
+  ## Trees without a recorded position (dist_m NA; e.g. recruits in the
+  ## current data) get no segment: they count in transect-level analyses and
+  ## are left out of segment-level ones.
   tr$seg  <- pmin(n_seg, floor(tr$dist_m / eff_len) + 1)
-  tr$segment_id  <- paste(tr$transect, sprintf("%03d", tr$seg), sep = "_")
+  tr$segment_id  <- ifelse(is.na(tr$seg), NA_character_,
+                           paste(tr$transect, sprintf("%03d", tr$seg), sep = "_"))
   tr$seg_area_ha <- eff_len * tr$belt_width_m / 1e4
   tr$ba1 <- ifelse(is.na(tr$dbh1), 0, pi * (tr$dbh1 / 200)^2)   # m^2
   tr$ba2 <- ifelse(is.na(tr$dbh2), 0, pi * (tr$dbh2 / 200)^2)
@@ -295,6 +299,7 @@ community_long <- function(tr) {
 
 comm_matrix <- function(cl, level = c("segment", "transect"), weight = "ba", pool) {
   level <- match.arg(level)
+  if (level == "segment") cl <- cl[!is.na(cl$segment_id), ]
   key <- if (level == "segment") paste(cl$segment_id, cl$survey, sep = "|")
          else paste(cl$transect, cl$survey, sep = "|")
   M <- tapply(cl[[weight]], list(key, factor(cl$species, levels = pool)), sum)
@@ -310,6 +315,16 @@ comm_matrix <- function(cl, level = c("segment", "transect"), weight = "ba", poo
 
 tr_main <- prep_trees(dat$trees, transects, seg_len_m, include_multistem)
 cl_main <- community_long(tr_main)
+no_pos <- table(tr_main$transect, factor(tr_main$status, c("survivor", "dead", "recruit")),
+                is.na(tr_main$dist_m))
+if (sum(is.na(tr_main$dist_m)) > 0) {
+  cat("\nTrees WITHOUT a position (used at transect level only; not in segments,",
+      "crowding, or the tree-level models):\n")
+  print(no_pos[, , "TRUE"])
+  if (any(tr_main$status == "recruit" & is.na(tr_main$dist_m)))
+    warning("Recruits lack positions: segment-level t2 communities contain survivors only, ",
+            "and recruitment is modelled at transect level.")
+}
 pool    <- sort(unique(tr_main$species))
 Tr      <- as.matrix(dat$traits[match(pool, dat$traits$species), c("shade", "flood", "salinity")])
 rownames(Tr) <- pool
@@ -711,7 +726,7 @@ add_crowding <- function(tr, r) {
   tr$y <- ifelse(is.na(tr$side), 0, ifelse(tr$side == "E", 2.5, -2.5))
   tr$crowd_ba <- NA_real_
   for (t in lev) {
-    i <- which(tr$transect == t & tr$status %in% c("survivor", "dead"))
+    i <- which(tr$transect == t & tr$status %in% c("survivor", "dead") & !is.na(tr$dist_m))
     if (length(i) < 2) next
     W <- as.matrix(dist(cbind(tr$dist_m[i], tr$y[i]))) <= r
     diag(W) <- FALSE
@@ -730,7 +745,7 @@ centre_traits <- function(d, traits_tab, pool) {
 }
 
 make_mort_data <- function(tr, traits_tab, pool) {
-  d <- tr |> filter(status %in% c("survivor", "dead")) |>
+  d <- tr |> filter(status %in% c("survivor", "dead"), !is.na(segment_id), !is.na(crowd_ba)) |>
     mutate(dead = as.integer(status == "dead"))
   d <- centre_traits(d, traits_tab, pool)
   d$log_dbh_c <- log(d$dbh1) - mean(log(d$dbh1))
@@ -802,6 +817,12 @@ print(grow_slopes, digits = 3, row.names = FALSE)
 ##     reported descriptively. With ~60 recruits in total, treat these
 ##     estimates as weak evidence.
 make_rec_data <- function(tr, traits_tab, pool) {
+  ## If any recruit lacks a position, the unit is the whole transect (area =
+  ## length x belt width) and the segment random effect is dropped.
+  if (any(tr$status == "recruit" & is.na(tr$segment_id))) {
+    tr$segment_id <- as.character(tr$transect)
+    tr$seg_area_ha <- tr$length_m * tr$belt_width_m / 1e4
+  }
   pres <- tr |> filter(status %in% c("survivor", "dead")) |> distinct(transect, species)
   segs <- tr |> distinct(transect, segment_id, seg_area_ha, interval_yr)
   grid <- inner_join(segs, pres, by = "transect", relationship = "many-to-many")
@@ -820,9 +841,14 @@ cat("\n[Stage 5c] Recruits per transect:\n"); print(rec_by_tr)
 keep_tr <- names(rec_by_tr)[rec_by_tr > 0]
 if (length(keep_tr) >= 2) {
   dr2 <- droplevels(dr[dr$transect %in% keep_tr, ])
-  m_rec <- glmmTMB(recruits ~ (shade_c + flood_c + sal_c) * transect + seed_src +
-                     offset(log(seg_area_ha * interval_yr)) + (1 | species) + (1 | segment_id),
-                   family = nbinom2, data = dr2)
+  rec_by_transect_only <- all(dr2$segment_id == as.character(dr2$transect))
+  f_rec <- recruits ~ (shade_c + flood_c + sal_c) * transect + seed_src +
+    offset(log(seg_area_ha * interval_yr)) + (1 | species) + (1 | segment_id)
+  if (rec_by_transect_only) {
+    f_rec <- update(f_rec, . ~ . - (1 | segment_id))
+    cat("[Stage 5c] Recruit positions unknown: species x transect counts, no segment effect.\n")
+  }
+  m_rec <- glmmTMB(f_rec, family = nbinom2, data = dr2)
   rec_slopes <- filter_slopes(m_rec)
   rec_slopes$converged <- isTRUE(m_rec$sdr$pdHess)
   results$m_rec <- m_rec; results$rec_slopes <- rec_slopes
@@ -960,8 +986,9 @@ print(neg_control, digits = 3, row.names = FALSE)
 ##            Cluster labels are permuted among species (cluster sizes held
 ##            fixed). If random groups of the same size change the ratio as
 ##            much, the trend says nothing about tolerances.
-seg_sp <- cl_main |> select(transect, seg, species, survey, n, ba) |>
+seg_sp_all <- cl_main |> select(transect, seg, species, survey, n, ba) |>
   pivot_wider(names_from = survey, values_from = c(n, ba), values_fill = 0)
+seg_sp <- seg_sp_all[!is.na(seg_sp_all$seg), ]   # positioned trees (bootstrap needs segments)
 iv_cluster <- function(ss, clus) {
   out <- do.call(rbind, lapply(c("t1", "t2"), function(s) {
     nn <- tapply(ss[[paste0("n_", s)]],  list(ss$transect, ss$species), sum)
@@ -1001,7 +1028,13 @@ iv_ratio_test <- data.frame(
   hi95 = apply(lrc_boot, 1, quantile, .975, na.rm = TRUE),
   p_perm_decline = (rowSums(lrc_perm <= lrc_obs, na.rm = TRUE) + 1) / (n_perm_iv + 1),
   row.names = NULL)
-results$iv_cluster <- iv_obs; results$iv_ratio_test <- iv_ratio_test
+iv_all <- iv_cluster(seg_sp_all, sp_cluster)
+results$iv_cluster <- iv_obs; results$iv_cluster_all_trees <- iv_all
+results$iv_ratio_test <- iv_ratio_test
+if (any(is.na(seg_sp_all$seg))) {
+  cat("\n[Stage 6f] Including trees without positions (manuscript definition), change in log ratio:\n")
+  print(round(log_ratio_change(iv_all), 3))
+}
 cat("\n[Stage 6f] Cluster importance values (manuscript Fig. 7) by transect and survey:\n")
 print(iv_obs, digits = 3, row.names = FALSE)
 cat("[Stage 6f] Change in log Riverine:Tidal IV ratio, t2 - t1 (95% block-bootstrap CI;",

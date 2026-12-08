@@ -75,14 +75,14 @@ Rscript R/cff_tolerance_filter_workflow.R
 | `tree_id` | unique stem ID |
 | `transect` | `Upper` / `Middle` / `Lower` |
 | `species` | species code |
-| `dist_m` | distance along the centre line (m) |
+| `dist_m` | distance along the centre line (m); NA if not recorded (the tree is then used at transect level only) |
 | `side` | `E` / `W`, or NA where not recorded (Upper, Lower) |
 | `dbh1` | DBH at t1 in cm (NA for recruits) |
 | `dbh2` | DBH at t2 in cm (NA if dead) |
 | `status` | `survivor` / `dead` / `recruit` |
 | `reloc_ambiguous` | TRUE if scored dead because the tree could not be found; NA if not recorded (current workbook) |
 | `multistem` | TRUE / FALSE |
-| `n_stems` | optional; number of stems (dbh1/dbh2 are basal-area-equivalent diameters for multi-stem trees) |
+| `wb_multistem`, `wb_row` | optional, from the build script: whether the matched workbook stem was part of a multi-stem entry, and its workbook row |
 
 **`traits.csv`** — one row per species.
 
@@ -100,7 +100,7 @@ Rscript R/cff_tolerance_filter_workflow.R
 
 The script runs integrity checks with `stopifnot` right after loading. Keep those checks.
 
-**Building `trees.csv`:** `Rscript R/build_trees_csv.R` converts the field workbook `data/Trees_Unaltered.xlsx` (sheets MS, TK, LK) and writes `data/trees.csv`, `data/trees_build_anomalies.csv` and `data/trees_build_summary.csv`. The rules it applies (snags, extra-stem rows, marker rows, the 10 cm threshold) are listed at the top of the script. The workbook has no recruits; they must be added before analysis. Needs the `readxl` package.
+**Building `trees.csv`:** `Rscript R/build_trees_csv.R` (needs `readxl`). Species, DBH and fate come from `data/newDBH.csv`, the analysis set behind the manuscript's Table 1 (it reproduces Table 1's counts exactly). Positions (`dist_m`) come from the field workbook `data/Trees_Unaltered.xlsx`: each tree is matched to a workbook stem with the same transect, species and both DBHs. In the current files, 7 original-survey trees have no match and **none of the 61 recruits has a position**; supply `data/recruit_positions.csv` (`tree_id, dist_m, side`) to fill them in. Writes `data/trees.csv`, `data/trees_build_anomalies.csv` and `data/trees_build_summary.csv`.
 
 ## Pipeline map (stage → claim tested)
 
@@ -121,6 +121,7 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 - **Ordering tests have a floor.** Continuum-ordering tests have a minimum attainable p of 1/6 ≈ 0.17. Report it as is.
 - **Segments are spatially autocorrelated.** Use block resampling and block sign-flips; segment-level p-values are otherwise optimistic.
 - **The Lower transect yields only ~5 segments** at 30 m. Report that imbalance.
+- **Trees without positions** (all recruits in the current data) are left out of segments, crowding and the tree-level models, so segment-level t2 communities contain survivors only, and recruitment is modelled as species × transect counts with no segment effect. The script prints how many trees this affects.
 - **Upper had zero recruits** in the real data, so it is dropped from the recruitment model to avoid complete separation. There are about 60 recruits in total, so treat recruitment results as weak evidence.
 - **The salinity index is relative exposure**, not absolute groundwater salinity. Middle has no groundwater index; do not borrow one from another transect.
 - **Alternative explanations the analysis must acknowledge:**

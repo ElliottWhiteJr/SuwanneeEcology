@@ -1,43 +1,49 @@
 ## =============================================================================
-##  BUILD data/trees.csv FROM THE FIELD WORKBOOK
+##  BUILD data/trees.csv
 ## -----------------------------------------------------------------------------
-##  Input : data/Trees_Unaltered.xlsx (not committed), one sheet per transect:
-##            MS = Manatee Springs (Upper), TK = Turkey Island (Middle),
-##            LK = Lock (Lower)
-##  Output: data/trees.csv               (data contract in CLAUDE.md)
-##          data/trees_build_anomalies.csv  rows that needed a judgement call
-##          data/trees_build_summary.csv    counts per transect, for checking
-##                                          against the manuscript's Table 1
+##  Inputs (not committed):
+##    data/newDBH.csv           the analysis dataset behind the manuscript's
+##                              Table 1: Site (MS/TK/LK), Species, Original
+##                              (DBH t1), Revisit (DBH t2), New (recruit DBH).
+##                              AUTHORITATIVE for species, DBH and fate.
+##    data/Trees_Unaltered.xlsx the field workbook (sheets MS, TK, LK), used
+##                              ONLY to recover each tree's distance along the
+##                              transect (and side at TK).
+##  Outputs:
+##    data/trees.csv                  data contract in CLAUDE.md
+##    data/trees_build_anomalies.csv  trees that needed a judgement call
+##    data/trees_build_summary.csv    counts per transect (check vs Table 1)
 ##
 ##  Run from the project root:  Rscript R/build_trees_csv.R
 ##
-##  HOW THE WORKBOOK IS READ (check these against the field protocol)
-##   - A row with a species code starts a new tree.
-##   - "snag" rows are standing dead at the original survey. They are kept out
-##     of trees.csv, along with any extra stems listed under them.
-##   - A row with a DBH but no species code (in TK, also a "trunk" row with no
-##     distance) is an extra stem of the tree above it. Such a tree is flagged
-##     multistem = TRUE. Its dbh1 / dbh2 are basal-area-equivalent diameters,
-##     sqrt(sum of squared stem DBHs), so basal area is conserved.
-##   - Marker rows (marker number, no species) are skipped.
-##   - The "Revisit" column holds the resurvey DBH. A tree with a resurvey DBH
-##     on any stem is a survivor; otherwise it is scored dead.
-##   - The workbook does not record side (except TK: west side only), so side
-##     is NA for MS and LK. It does not record whether a dead tree was found as
-##     a snag or simply not found, so reloc_ambiguous is NA throughout.
-##   - The workbook contains no recruits (ingrowth). Add them before analysis.
-##   - Trees whose original DBH is below 10 cm are dropped by default
-##     (drop_below_10cm), matching the >=10 cm canopy definition, and listed in
-##     the anomalies file.
+##  MATCHING. A tree in newDBH.csv is matched to a workbook stem with the same
+##  transect, species, original DBH and revisit DBH (0.1 cm). Where several
+##  trees share identical values, they are paired with the identical stems in
+##  workbook order; because the trees are indistinguishable, any pairing gives
+##  the same data. Trees with no exact match get dist_m = NA and are listed in
+##  the anomalies file. Recruits have no position in either input, so their
+##  dist_m is NA until resurvey positions are supplied (recruit_positions_csv).
+##
+##  OTHER RULES
+##   - status: recruit if only "New" is filled; survivor if "Revisit" is
+##     filled; otherwise dead. dbh2 = Revisit, or New for recruits.
+##   - Trees with an original DBH below 10 cm are dropped (one at TK), which
+##     reproduces the Table 1 counts.
+##   - multistem = FALSE for every tree: newDBH.csv is already the manuscript's
+##     analysis set. wb_multistem records whether the matched workbook stem
+##     belonged to a multi-stem entry, for reference.
+##   - reloc_ambiguous = NA (not recorded).
 ## =============================================================================
 
 suppressPackageStartupMessages({ library(readxl) })
 
-in_file  <- file.path("data", "Trees_Unaltered.xlsx")
+new_file <- file.path("data", "newDBH.csv")
+wb_file  <- file.path("data", "Trees_Unaltered.xlsx")
 out_file <- file.path("data", "trees.csv")
-drop_below_10cm <- TRUE
+recruit_positions_csv <- file.path("data", "recruit_positions.csv")  # optional:
+## tree_id, dist_m, side  (tree_id as written to trees.csv, e.g. "LK_R005")
 
-sheets <- list(
+site_info <- list(
   MS = list(transect = "Upper",  skip = 1, side = NA_character_,
             cols = c("dist", "marker", "species", "dbh1", "dbh2")),
   TK = list(transect = "Middle", skip = 2, side = "W",
@@ -45,104 +51,111 @@ sheets <- list(
   LK = list(transect = "Lower",  skip = 1, side = NA_character_,
             cols = c("dist", "marker", "species", "dbh1", "dbh2"))
 )
-
 num <- function(x) suppressWarnings(as.numeric(x))
-anomalies <- list()
-note <- function(sheet, row, issue, detail = "")
-  anomalies[[length(anomalies) + 1]] <<- data.frame(sheet = sheet, excel_row = row,
-                                                    issue = issue, detail = detail)
+key <- function(sp, d1, d2) paste(sp, sprintf("%.1f", d1), ifelse(is.na(d2), "NA", sprintf("%.1f", d2)))
 
-read_sheet <- function(sh) {
-  cfg <- sheets[[sh]]
-  raw <- read_excel(in_file, sheet = sh, col_names = FALSE, skip = cfg$skip,
-                    col_types = "text", .name_repair = "minimal")
-  raw <- as.data.frame(raw)[, seq_along(cfg$cols)]
+## ---- workbook stems with their positions ------------------------------------
+wb_stems <- function(sh) {
+  cfg <- site_info[[sh]]
+  raw <- as.data.frame(read_excel(wb_file, sheet = sh, col_names = FALSE, skip = cfg$skip,
+                                  col_types = "text", .name_repair = "minimal"))[, seq_along(cfg$cols)]
   names(raw) <- cfg$cols
   raw$excel_row <- seq_len(nrow(raw)) + cfg$skip
   for (v in c("dist", "dbh1", "dbh2")) raw[[v]] <- num(raw[[v]])
-  raw$species <- trimws(tolower(raw$species))
-  raw$species[raw$species %in% c("", "na")] <- NA
-
-  trees <- list(); cur <- NULL
-  flush <- function() if (!is.null(cur)) trees[[length(trees) + 1]] <<- cur
+  raw$species <- trimws(tolower(raw$species)); raw$species[raw$species %in% c("", "na")] <- NA
+  out <- list(); cur <- NULL
   for (i in seq_len(nrow(raw))) {
     r <- raw[i, ]
-    has_dbh <- !is.na(r$dbh1) || !is.na(r$dbh2)
-    is_marker <- !is.na(r$marker) && nzchar(r$marker)
-    if (is_marker) {
-      if (has_dbh) note(sh, r$excel_row, "DBH on a marker row; row ignored",
-                        sprintf("dbh1=%s dbh2=%s", r$dbh1, r$dbh2))
-      next
-    }
-    starts_tree <- !is.na(r$species) && r$species != "trunk"
-    if (starts_tree) {
-      flush()
-      cur <- list(species = r$species, dist = r$dist, row = r$excel_row,
-                  d1 = r$dbh1, d2 = r$dbh2)
-      if (is.na(r$dist)) note(sh, r$excel_row, "tree row without distance", r$species)
-    } else if (has_dbh) {
-      if (is.null(cur)) { note(sh, r$excel_row, "stem row before any tree; ignored"); next }
-      if (!is.na(r$dist) && !is.na(cur$dist) && abs(r$dist - cur$dist) > 0.5)
-        note(sh, r$excel_row, "extra stem far from its tree",
-             sprintf("stem at %.1f m, tree at %.1f m (row %d)", r$dist, cur$dist, cur$row))
-      cur$d1 <- c(cur$d1, r$dbh1); cur$d2 <- c(cur$d2, r$dbh2)
-    }
+    if (!is.na(r$marker) && nzchar(r$marker)) next
+    if (!is.na(r$species) && r$species != "trunk")
+      cur <- list(species = r$species, dist = r$dist, row = r$excel_row, n = 0)
+    if (is.null(cur) || (is.na(r$dbh1) && is.na(r$dbh2))) next
+    out[[length(out) + 1]] <- data.frame(species = cur$species,
+      dist = if (is.na(r$dist)) cur$dist else r$dist, entry_row = cur$row,
+      excel_row = r$excel_row, dbh1 = r$dbh1, dbh2 = r$dbh2)
   }
-  flush()
+  s <- do.call(rbind, out)
+  s$wb_multistem <- ave(s$entry_row, s$entry_row, FUN = length) > 1
+  s$site <- sh
+  s
+}
+stems <- do.call(rbind, lapply(names(site_info), wb_stems))
+stems <- stems[!is.na(stems$dbh1) & stems$species != "snag", ]
+stems$key <- paste(stems$site, key(stems$species, stems$dbh1, stems$dbh2))
+stems$used <- FALSE
 
-  out <- do.call(rbind, lapply(trees, function(t) {
-    if (all(is.na(t$d1)) && any(!is.na(t$d2)))
-      note(sh, t$row, "no original DBH but a resurvey DBH (possible recruit)", t$species)
-    if (any(is.na(t$d1) & !is.na(t$d2)) && any(!is.na(t$d1)))
-      note(sh, t$row, "a stem has a resurvey DBH but no original DBH", t$species)
-    eq <- function(d) if (all(is.na(d))) NA_real_ else sqrt(sum(d^2, na.rm = TRUE))
-    data.frame(transect = cfg$transect, species = t$species, dist_m = t$dist,
-               side = cfg$side, dbh1 = eq(t$d1), dbh2 = eq(t$d2),
-               n_stems = length(t$d1), source_row = t$row)
-  }))
-  out$sheet <- sh
-  out
+## ---- the analysis dataset -----------------------------------------------------
+nd <- read.csv(new_file, stringsAsFactors = FALSE, na.strings = c("", "NA"))
+nd <- nd[!is.na(nd$Site) & nzchar(nd$Site), ]
+nd$Species <- trimws(tolower(nd$Species))
+stopifnot(all(nd$Site %in% names(site_info)),
+          all(!is.na(nd$Original) | !is.na(nd$New)),
+          all(is.na(nd$Original) | is.na(nd$New)))
+nd$status <- ifelse(is.na(nd$Original), "recruit", ifelse(is.na(nd$Revisit), "dead", "survivor"))
+nd$dbh1 <- nd$Original
+nd$dbh2 <- ifelse(nd$status == "recruit", nd$New, nd$Revisit)
+nd$transect <- vapply(nd$Site, function(s) site_info[[s]]$transect, "")
+nd$side <- vapply(nd$Site, function(s) site_info[[s]]$side, "")
+nd$tree_id <- ave(seq_len(nrow(nd)), nd$Site, nd$status == "recruit", FUN = seq_along)
+nd$tree_id <- ifelse(nd$status == "recruit", sprintf("%s_R%03d", nd$Site, nd$tree_id),
+                     sprintf("%s_%04d", nd$Site, nd$tree_id))
+
+anom <- list()
+note <- function(id, issue, detail = "") anom[[length(anom) + 1]] <<- data.frame(tree_id = id, issue = issue, detail = detail)
+
+nd$dist_m <- NA_real_; nd$wb_row <- NA_integer_; nd$wb_multistem <- NA
+for (i in which(nd$status != "recruit")) {
+  k <- paste(nd$Site[i], key(nd$Species[i], nd$dbh1[i], nd$Revisit[i]))
+  j <- which(stems$key == k & !stems$used)[1]
+  if (is.na(j)) {
+    note(nd$tree_id[i], "no workbook stem with the same species and DBHs; position unknown",
+         sprintf("%s %s t1=%.1f t2=%s", nd$Site[i], nd$Species[i], nd$dbh1[i],
+                 ifelse(is.na(nd$Revisit[i]), "dead", sprintf("%.1f", nd$Revisit[i]))))
+    next
+  }
+  stems$used[j] <- TRUE
+  nd$dist_m[i] <- stems$dist[j]; nd$wb_row[i] <- stems$excel_row[j]
+  nd$wb_multistem[i] <- stems$wb_multistem[j]
 }
 
-all_rows <- do.call(rbind, lapply(names(sheets), read_sheet))
-snags <- all_rows$species %in% c("snag")
-trees <- all_rows[!snags, ]
+## optional recruit positions
+if (file.exists(recruit_positions_csv)) {
+  rp <- read.csv(recruit_positions_csv, stringsAsFactors = FALSE)
+  m <- match(rp$tree_id, nd$tree_id)
+  stopifnot(!anyNA(m), all(nd$status[m] == "recruit"))
+  nd$dist_m[m] <- rp$dist_m
+  if ("side" %in% names(rp)) nd$side[m] <- rp$side
+}
+n_rec_nopos <- sum(nd$status == "recruit" & is.na(nd$dist_m))
+if (n_rec_nopos) note(sprintf("(%d recruits)", n_rec_nopos), "recruit position not recorded",
+                      "segment-level analyses will use survivors only at t2")
 
-trees$status <- ifelse(is.na(trees$dbh2), "dead", "survivor")
-trees$multistem <- trees$n_stems > 1
-trees$reloc_ambiguous <- NA
-small <- !is.na(trees$dbh1) & trees$dbh1 < 10
-for (i in which(small))
-  note(trees$sheet[i], trees$source_row[i], "original DBH below 10 cm",
-       sprintf("%s %.1f cm%s", trees$species[i], trees$dbh1[i],
-               if (drop_below_10cm) " (dropped)" else " (kept)"))
-if (drop_below_10cm) trees <- trees[!small, ]
-noorig <- is.na(trees$dbh1)
-if (any(noorig)) trees <- trees[!noorig, ]   # listed above as possible recruits
-trees$tree_id <- sprintf("%s_%04d", trees$sheet, trees$source_row)
+small <- !is.na(nd$dbh1) & nd$dbh1 < 10
+for (i in which(small)) note(nd$tree_id[i], "original DBH below 10 cm; dropped",
+                             sprintf("%s %.1f cm", nd$Species[i], nd$dbh1[i]))
+nd <- nd[!small, ]
 
-out <- trees[, c("tree_id", "transect", "species", "dist_m", "side", "dbh1", "dbh2",
-                 "status", "reloc_ambiguous", "multistem", "n_stems")]
+nd$species <- nd$Species
+nd$multistem <- FALSE
+nd$reloc_ambiguous <- NA
+out <- nd[, c("tree_id", "transect", "species", "dist_m", "side", "dbh1", "dbh2",
+              "status", "reloc_ambiguous", "multistem", "wb_multistem", "wb_row")]
 write.csv(out, out_file, row.names = FALSE)
-
-an <- if (length(anomalies)) do.call(rbind, anomalies) else
-  data.frame(sheet = character(), excel_row = integer(), issue = character(), detail = character())
+an <- if (length(anom)) do.call(rbind, anom) else data.frame(tree_id = character(), issue = character(), detail = character())
 write.csv(an, file.path("data", "trees_build_anomalies.csv"), row.names = FALSE)
 
 lev <- c("Upper", "Middle", "Lower")
 smry <- do.call(rbind, lapply(lev, function(tr) {
   d <- out[out$transect == tr, ]
-  data.frame(transect = tr, trees_t1 = nrow(d), survivors_t2 = sum(d$status == "survivor"),
+  data.frame(transect = tr,
+             trees_t1 = sum(d$status != "recruit"), survivors = sum(d$status == "survivor"),
              recruits = sum(d$status == "recruit"),
-             multistem_trees = sum(d$multistem), single_stem_t1 = sum(!d$multistem),
-             single_stem_survivors = sum(!d$multistem & d$status == "survivor"),
-             snags_excluded = sum(all_rows$transect == tr & snags),
-             n_species = length(unique(d$species)))
+             t1_trees_with_position = sum(d$status != "recruit" & !is.na(d$dist_m)),
+             recruits_with_position = sum(d$status == "recruit" & !is.na(d$dist_m)),
+             species_t1 = length(unique(d$species[d$status != "recruit"])),
+             wb_multistem_matches = sum(d$wb_multistem %in% TRUE))
 }))
 write.csv(smry, file.path("data", "trees_build_summary.csv"), row.names = FALSE)
 
-cat("Wrote", out_file, "with", nrow(out), "trees.\n\n")
-print(smry, row.names = FALSE)
-cat("\nSpecies codes:\n"); print(table(out$species, out$transect))
-cat("\nAnomalies (", nrow(an), "), see data/trees_build_anomalies.csv:\n", sep = "")
-print(table(an$sheet, an$issue))
+cat("Wrote", out_file, "with", nrow(out), "trees.\n\n"); print(smry, row.names = FALSE)
+cat("\nAnomalies (", nrow(an), "), see data/trees_build_anomalies.csv:\n", sep = ""); print(an, row.names = FALSE)
