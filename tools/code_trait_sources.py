@@ -29,7 +29,16 @@ Sources coded here (all published):
                     slope = low sensitivity to flooding. The 8 species split at
                     a gap (<= 0.07 vs >= 0.18): low group = tolerant, high
                     group (with the upland Ficus, Bursera) = intolerant.
-Not coded (no copy available): Theriot 1993.
+  Theriot1993       WES Tech. Rep. WRP-DE-6, flood only (no shade ratings).
+                    Flood Tolerance Index (FTI; 2 wettest - 6.5 driest) from
+                    Table 6 / Appendix E Table E1, trees stratum; shrub/sapling
+                    stratum where the species has no tree entry. Theriot pairs
+                    FTI integers with Hook's (1984) classes: 2 most, 3 highly,
+                    4 moderately, 5 weakly, 6 least tolerant; collapsed as in
+                    `vocab` (2-3 -> 3, 4 -> 2, 5-6 -> 1). The ERDC copy
+                    (wetlands.el.erdc.dren.mil/pdfs/wrpde6.pdf) holds only the
+                    cover pages; values were read from the Internet Archive OCR
+                    text of DTIC ADA270151 (cached in data/raw_traits/theriot/).
 
 Raw downloads are cached in data/raw_traits/ (not committed).
 Run from the project root:  python3 tools/code_trait_sources.py
@@ -40,7 +49,7 @@ from http.cookiejar import CookieJar
 ROOT = "data"
 RAW = os.path.join(ROOT, "raw_traits")
 OUT = os.path.join(ROOT, "trait_sources.csv")
-CODED = {"Stoffella2010", "USDA_PLANTS", "USDA_PLANTS_extra", "GilmanWatson1994", "Gilman2018",
+CODED = {"Theriot1993", "Stoffella2010", "USDA_PLANTS", "USDA_PLANTS_extra", "GilmanWatson1994", "Gilman2018",
          "Gilman_aerosol_extra", "McKnight1981", "Wilhite", "Jones2006"}
 
 NAMES = {"acerub": "Acer rubrum", "betnig": "Betula nigra", "caraqu": "Carya aquatica",
@@ -103,6 +112,25 @@ STOFFELLA = {"acerub": ("tolerant", "Table 1 limestone b1 = 0.04 (P < 0.05); pea
              "ilecas": ("tolerant", "Table 1 limestone b1 = 0.03 (P < 0.01); peat 0.006 NS"),
              "myrcer": ("tolerant", "Morella cerifera; Table 1 limestone b1 = 0.07 (P < 0.01); 'low sensitivity to flooding'"),
              "perpal": ("intolerant", "Table 1 limestone b1 = 0.20 (P < 0.01), peat 0.04 (P < 0.01); same slope as upland Bursera/Ficus")}
+
+# Theriot 1993: (FTI, SD, stratum, note)
+THERIOT = {"acerub": (4.21, 0.68, "trees", ""), "betnig": (4.01, 1.73, "trees", ""),
+           "carcar": (4.84, 0.61, "trees", ""), "caraqu": (3.54, 0.34, "trees", ""),
+           "cellae": (4.84, 0.56, "trees", ""), "cepocc": (2.83, 0.52, "trees", ""),
+           "corfoe": (5.50, 0.00, "trees", ""), "cravir": (4.52, 0.58, "trees", ""),
+           "diovir": (4.13, 0.82, "trees", ""), "foracu": (3.48, 0.50, "trees", ""),
+           "fracar": (2.87, 0.41, "trees", ""), "gleaqu": (3.50, 0.00, "trees", ""),
+           "junsil": (6.50, 0.00, "trees", "Juniperus virginiana (bottomlands outside the range of J. silicicola)"),
+           "liqsty": (5.03, 0.65, "trees", ""), "nysaqu": (2.62, 0.20, "trees", ""),
+           "nysbif": (3.04, 0.47, "trees", ""), "perpal": (4.35, 0.00, "trees", "listed as Persea borbonia"),
+           "quelau": (3.89, 0.38, "trees", ""), "quelyr": (3.73, 0.68, "trees", ""),
+           "quevir": (6.50, 0.00, "trees", ""), "taxdis": (2.97, 0.61, "trees", ""),
+           "ulmame": (4.46, 0.62, "trees", ""),
+           "plaaqu": (3.01, 0.64, "shrubs/saplings", ""), "magvir": (5.50, 1.41, "shrubs/saplings", ""),
+           "myrcer": (6.19, 0.43, "shrubs/saplings", "")}
+THERIOT_NA = {"frapro": "not in Table E1", "ilecas": "not in Table E1", "crafla": "not in Table E1 (C. aestivalis, C. viridis only)",
+              "sabpal": "not in Table E1 (Sabal minor only)", "salcar": "not in Table E1 (Salix nigra only)"}
+HOOK = {2: "most tolerant", 3: "highly tolerant", 4: "moderately tolerant", 5: "weakly tolerant", 6: "least tolerant"}
 
 
 def get_json(url):
@@ -213,6 +241,14 @@ def main():
                 add(code, tr, "McKnight1981", "", None, MCK_NA.get(code, "not in Table 2.3"))
         if code in JONES:
             add(code, "flood", "Jones2006", JONES[code][0], None, "relative ranking; " + JONES[code][1])
+    for code in NAMES:
+        if code in THERIOT:
+            fti, sd, stratum, note = THERIOT[code]
+            k = int(fti)
+            add(code, "flood", "Theriot1993", f"FTI {fti:.2f} ({HOOK[k]})", {2: 3, 3: 3, 4: 2, 5: 1, 6: 1}[k],
+                f"Table E1 {stratum} stratum, FTI {fti:.2f} +/- {sd:.2f}" + (f"; {note}" if note else ""))
+        else:
+            add(code, "flood", "Theriot1993", "", None, THERIOT_NA.get(code, "not in Table E1"))
     for code, (r, note) in STOFFELLA.items():
         add(code, "flood", "Stoffella2010", r, None, "derived from survival slopes; " + note)
     add("junsil", "shade", "Wilhite", "intolerant", None,

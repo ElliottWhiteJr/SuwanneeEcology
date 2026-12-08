@@ -24,6 +24,7 @@
 ##                        source range (flag)
 ##  Run from the project root:  Rscript R/build_trait_ranges.R
 ##
+##  Theriot (1993) rates flood only, so it is not listed for shade.
 ##  Sources (manuscript Methods and Supp. Tables 2-3). Shade and flood: McKnight
 ##  et al. 1981, Theriot 1993 (cited as 1992 in the Methods), Jones et al. 2006,
 ##  Stoffella et al. 2010, Gilman and Watson 1994, Gilman et al. 2018, Wilhite
@@ -40,7 +41,7 @@
 ## =============================================================================
 
 sources <- list(
-  shade    = c("McKnight1981", "Theriot1993", "Jones2006", "Stoffella2010", "GilmanWatson1994", "Gilman2018", "Wilhite"),
+  shade    = c("McKnight1981", "Jones2006", "Stoffella2010", "GilmanWatson1994", "Gilman2018", "Wilhite"),
   flood    = c("McKnight1981", "Theriot1993", "Jones2006", "Stoffella2010", "GilmanWatson1994", "Gilman2018", "Wilhite"),
   salinity = c("USDA_PLANTS"))
 
