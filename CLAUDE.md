@@ -116,7 +116,7 @@ Rscript R/cff_tolerance_filter_workflow.R
 
 **`wells_daily.csv`** — `date`, `transect`, `sal_ppt` (daily mean groundwater salinity in ppt, mean of the two wells at opposite ends of the transect; days with only one well are dropped). Built by `Rscript R/build_wells_csv.R` from `data/Salinity.csv`. Lower: 2016-07-12 to 2018-07-17; Upper: 2017-05-18 to 2018-07-17.
 
-**`traits.csv`** in `data/` is currently encoded from the manuscript's Supp. Tables 2–3 (shade/flood: intolerant 1, intermediate 2, tolerant 3; salinity: none 1, low 2, medium 3, high 4), with min = max until source disagreements are entered. *Juniperus* is coded `junsil` to match the tree data.
+**`traits.csv`** in `data/` is currently encoded from the manuscript's Supp. Tables 2–3 (shade/flood: intolerant 1, intermediate 2, tolerant 3; salinity: none 1, low 2, medium 3, high 4), with min = max until source disagreements are entered. The ranges come from `Rscript R/build_trait_ranges.R`, which reads per-source ratings in `data/trait_sources.csv` (`species`, `trait`, `source`, `rating`, `score`, `note`; template written on first run: 30 species × shade/flood × 7 sources + salinity × 3 sources), maps the wording to scores (`vocab` in the script; five-class flood systems are collapsed there), sets each range to min/max over sources and the consensus, and writes `data/trait_ranges_report.csv` flagging consensus classes outside every source. Supp. Table 3 names only USDA PLANTS for salinity, so salinity ranges need extra sources (e.g. Gilman fact-sheet soil-salt tolerance). Source years differ between the Methods and the supplement (Theriot 1992 vs 1993; Wilhite 1990 vs n.d.; USDA 2013 vs 2018). *Juniperus* is coded `junsil` to match the tree data.
 
 The script runs integrity checks with `stopifnot` right after loading. Keep those checks.
 
@@ -166,7 +166,7 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 
 0. Branch `geometry-workflow`: rebuild the workflow on marker blocks (replacing 30 m segments), with block elevation and well positions from Stage 0, split into stage files with a driver. All four wells placed; next: block-level flooding and the block-based workflow.
 
-1. Recruit positions (`data/recruit_positions.csv`) and tolerance-score ranges (min/max in `traits.csv`).
+1. Recruit positions (`data/recruit_positions.csv`) and per-source tolerance ratings (`data/trait_sources.csv`).
 2. The Gopher River gage datum (estimated). A sub-daily (high-tide) flooding metric for Lower from 15-min stage.
 3. Full (non-quick) real-data run once inputs are settled. Add residual diagnostics (DHARMa) for the glmmTMB models.
 5. Optional: leave-one-transect-out maxent prior; transect-end edge correction for crowding; year-block bootstrap for the salinity bridge models.
