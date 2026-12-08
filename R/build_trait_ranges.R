@@ -63,6 +63,10 @@ vocab <- list(
   salinity = c("none" = 1, "poor" = 1, "low" = 2, "moderate" = 3, "medium" = 3, "good" = 4, "high" = 4))
 
 tr <- read.csv(file.path("data", "traits.csv"), stringsAsFactors = FALSE)
+## re-runs start from the USDA (manuscript) salinity score; the Darst floor
+## below is applied afresh each time
+if ("salinity_usda" %in% names(tr)) tr$salinity <- tr$salinity_usda
+tr$salinity_usda <- NULL; tr$salinity_darst_group <- NULL
 sf <- file.path("data", "trait_sources.csv")
 if (!file.exists(sf)) {
   tmpl <- do.call(rbind, lapply(names(sources), function(a)
@@ -114,6 +118,29 @@ for (a in names(vocab)) {
   x <- rep[rep$trait == a, ]
   tr[[paste0(a, "_min")]] <- x$min[match(tr$species, x$species)]
   tr[[paste0(a, "_max")]] <- x$max[match(tr$species, x$species)]
+}
+## Darst et al. 2002 (WRIR 02-4027, table 13) field groups as MINIMUM salinity
+## scores. The groups say where species grow: "none" = upper tidal but not
+## lower tidal swamps; "low" = lower tidal only upstream of Gopher River;
+## "high" = lower tidal downstream of Gopher River, on surface soils of about
+## 4.5 mmhos/cm (Light et al. 2002, table 11), USDA's "medium" band. So the
+## floor is none 1, low 2, high 3 (CFF_DARST_HIGH=4 maps "high" to 4).
+## A species growing in salty soil is at least that tolerant; where USDA rates
+## it lower, the score is raised. CFF_SALINITY_FLOOR=none keeps USDA alone.
+darst_group <- c(cravir = "none", salcar = "none",
+                 cepocc = "low", gleaqu = "low", liqsty = "low", plaaqu = "low",
+                 acerub = "high", diovir = "high", junsil = "high", myrcer = "high", perpal = "high",
+                 sabpal = "high", taxdis = "high", ulmame = "high")
+darst_floor <- c(none = 1, low = 2, high = as.numeric(Sys.getenv("CFF_DARST_HIGH", "3")))
+tr$salinity_usda <- tr$salinity
+tr$salinity_darst_group <- unname(darst_group[tr$species])
+if (Sys.getenv("CFF_SALINITY_FLOOR", "darst") != "none") {
+  fl <- unname(darst_floor[tr$salinity_darst_group]); fl[is.na(fl)] <- 1
+  raised <- tr$species[fl > tr$salinity]
+  tr$salinity <- pmax(tr$salinity, fl)
+  tr$salinity_min <- pmax(tr$salinity_min, fl); tr$salinity_max <- pmax(tr$salinity_max, tr$salinity)
+  cat(sprintf("\nDarst 2002 field groups as minimum salinity scores (high = %g): raised %d species: %s\n",
+              darst_floor[["high"]], length(raised), paste(raised, collapse = ", ")))
 }
 stopifnot(with(tr, shade_min <= shade & shade <= shade_max, flood_min <= flood & flood <= flood_max,
                salinity_min <= salinity & salinity <= salinity_max))
