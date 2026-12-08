@@ -24,7 +24,12 @@ Sources coded here (all published):
                     flooding") = tolerant; Magnolia/Ilex/Persea ("less
                     flood-tolerant" swamp species, above all upland species) =
                     intermediate.
-Not coded (no copy available): Theriot 1993, Stoffella et al. 2010.
+  Stoffella2010     Appl. Veg. Sci. 13:439-449, flood only. Table 1 slope (b1)
+                    of survival on relative elevation, limestone islands: low
+                    slope = low sensitivity to flooding. The 8 species split at
+                    a gap (<= 0.07 vs >= 0.18): low group = tolerant, high
+                    group (with the upland Ficus, Bursera) = intolerant.
+Not coded (no copy available): Theriot 1993.
 
 Raw downloads are cached in data/raw_traits/ (not committed).
 Run from the project root:  python3 tools/code_trait_sources.py
@@ -35,7 +40,7 @@ from http.cookiejar import CookieJar
 ROOT = "data"
 RAW = os.path.join(ROOT, "raw_traits")
 OUT = os.path.join(ROOT, "trait_sources.csv")
-CODED = {"USDA_PLANTS", "USDA_PLANTS_extra", "GilmanWatson1994", "Gilman2018",
+CODED = {"Stoffella2010", "USDA_PLANTS", "USDA_PLANTS_extra", "GilmanWatson1994", "Gilman2018",
          "Gilman_aerosol_extra", "McKnight1981", "Wilhite", "Jones2006"}
 
 NAMES = {"acerub": "Acer rubrum", "betnig": "Betula nigra", "caraqu": "Carya aquatica",
@@ -93,6 +98,11 @@ JONES = {"myrcer": ("tolerant", "Morella cerifera; among the most flood-tolerant
          "magvir": ("intermediate", "'less flood-tolerant' swamp species; ranked above all upland species"),
          "ilecas": ("intermediate", "'less flood-tolerant' swamp species; ranked above all upland species"),
          "perpal": ("intermediate", "tested as 'Persea borbonia L. (Red Bay)' from Everglades tree islands; lowest-ranked swamp species")}
+
+STOFFELLA = {"acerub": ("tolerant", "Table 1 limestone b1 = 0.04 (P < 0.05); peat 0.03 NS"),
+             "ilecas": ("tolerant", "Table 1 limestone b1 = 0.03 (P < 0.01); peat 0.006 NS"),
+             "myrcer": ("tolerant", "Morella cerifera; Table 1 limestone b1 = 0.07 (P < 0.01); 'low sensitivity to flooding'"),
+             "perpal": ("intolerant", "Table 1 limestone b1 = 0.20 (P < 0.01), peat 0.04 (P < 0.01); same slope as upland Bursera/Ficus")}
 
 
 def get_json(url):
@@ -203,6 +213,8 @@ def main():
                 add(code, tr, "McKnight1981", "", None, MCK_NA.get(code, "not in Table 2.3"))
         if code in JONES:
             add(code, "flood", "Jones2006", JONES[code][0], None, "relative ranking; " + JONES[code][1])
+    for code, (r, note) in STOFFELLA.items():
+        add(code, "flood", "Stoffella2010", r, None, "derived from survival slopes; " + note)
     add("junsil", "shade", "Wilhite", "intolerant", None,
         "J. silicicola: 'classed as intolerant to very intolerant of shade'")
     add("junsil", "flood", "Wilhite", "fairly tolerant", None,
