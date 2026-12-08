@@ -35,7 +35,7 @@ Survey and environmental data:
 - **Surveys:** original survey 1996 at all three transects (t1); resurvey 2017 at Upper and Lower, 2019 at Middle (t2).
 - **Tree fates:** survivor, dead, or recruit (ingrowth past 10 cm). Trees that could not be relocated were scored dead.
 - **Species and tolerances:** 30 species, each with literature-derived ordinal tolerance scores: shade and flood on 1–3, salinity on 1–4. Flood is nearly invariant (one intolerant species) and salinity is skewed (only three species score above "low", one "high"), so these axes rest on very few species.
-- **Hydrology:** daily hindcast water levels for 1990–2018 (`R/build_hydro_csv.R`): Upper from a quadratic in Wilcox stage; Lower from a quadratic in Gopher River stage (detrended; days before its 2007-10 start reconstructed from Wilcox discharge plus Cedar Key anomaly, R² 0.92), with local sea level rise (2.13 ± 0.18 mm/yr) added explicitly. Water levels: 0 = soil surface, negative = below ground; hydroperiod = share of days > 0. Middle has no wells and no hindcast. Cedar Key rose ~4 mm/yr over 1990–2018; `CFF_SLR_CM_YR=0.405` gives that sensitivity.
+- **Hydrology:** daily hindcast water levels for 1990–2018 (`R/build_hydro_csv.R`), using land-surface profiles (m NGVD29) digitized from Lewis et al. (USGS OFR 01-410) Figs 15, 21, 28 (`tools/digitize_transect_profiles.py`). Daily water-surface elevation is interpolated between the transect ends and compared with the profile; `wl_cm` is the profile-mean depth, `frac_flooded` the share of the line flooded. Lower: each end well regressed on detrended Gopher River stage (before 2007-10 reconstructed from Wilcox discharge plus Cedar Key anomaly, R² 0.92), plus local sea level rise (2.13 ± 0.18 mm/yr). Middle: no wells; river level = distance-weighted Wilcox (0.24) and Gopher River (0.76) in NGVD29, plus SLR on the Gopher River part. The Gopher River gage datum is not published and is estimated (−8.2 cm NGVD29, from low-flow agreement with Cedar Key MSL; `CFF_GR_DATUM_CM` overrides); Middle shifts ~7 cm per 10 cm of datum. Upper stays well-referenced (`wl_basis = "wells"`) until the wells' ground elevations are known: the profile ends are ~1.9 m, above the river. Water levels: 0 = soil surface, negative = below ground; hydroperiod = share of days with `wl_cm` > 0. Daily means miss tidal high-water flooding at Lower. `CFF_SLR_CM_YR=0.405` gives the observed 1990–2018 Cedar Key rate.
 - **River gages:** discharge at Wilcox. Salinity at Gopher River covers 1999–2015 and at West Pass 1995–2000, so the two records don't overlap.
 - **Sea level:** the Cedar Key tide gage (NOAA station 8727520) supplies the sea level anomaly.
 
@@ -44,6 +44,8 @@ Survey and environmental data:
 ```
 CLAUDE.md                          this file
 R/cff_tolerance_filter_workflow.R  full annotated pipeline (single script)
+R/build_*.R, R/fetch_gage_data.R  build the input CSVs from the raw files
+tools/digitize_transect_profiles.py  transect elevation profiles from the USGS report PDF
 data/                              input CSVs (not committed; see data contract)
 cff_outputs/                       generated tables, figures, results .rds
 ```
@@ -92,7 +94,9 @@ Rscript R/cff_tolerance_filter_workflow.R
 | `shade`, `flood`, `salinity` | ordinal tolerance scores (integers within 1–4; currently 1–3 for shade and flood) |
 | `shade_min`, `shade_max`, `flood_min`, `flood_max`, `salinity_min`, `salinity_max` | plausible score range where sources disagree |
 
-**`hydro_daily.csv`** — `date`, `transect`, `wl_cm` (0 = soil surface, negative = below ground), `wl_se` (prediction SE), `wl_observed_cm` (well mean where observed), `driver_reconstructed` (river stage gap-filled that day). Built by `Rscript R/build_hydro_csv.R` from `data/Water.csv` (columns 1–7 only: Lower wells HL1/HL2, Upper wells MS1/MS2, and their means) and `data/gage_daily.csv`; also writes `data/hydro_model_summary.csv`, whose `lag1_resid_ar` the workflow reads as `hindcast_ar1` per transect.
+**`hydro_daily.csv`** — `date`, `transect`, `wl_cm` (cm; 0 = ground surface, negative = below ground; profile-mean depth, or at Upper the well mean), `wl_se` (prediction SE), `frac_flooded`, `wse_m` (mean water-surface elevation, m NGVD29), `wl_observed_cm` (observed equivalent on well days), `driver_reconstructed` (river stage gap-filled that day), `wl_basis` (`profile`, `river` or `wells`). Built by `Rscript R/build_hydro_csv.R` from `data/Water.csv` (columns 1–7 only: Lower wells HL1/HL2, Upper wells MS1/MS2, and their means), `data/gage_daily.csv` and `data/transect_elevation.csv`. Also writes `data/hydro_wse_daily.csv` (water-surface elevation at each transect end, for depth at any position) and `data/hydro_model_summary.csv`, whose `lag1_resid_ar` the workflow reads as `hindcast_ar1` per transect.
+
+**`transect_elevation.csv`** — `transect`, `dist_m` (from the start of the transect as in the report: upland end at Upper and Middle, riverbank at Lower), `z_ngvd29_m`. Built by `python3 tools/digitize_transect_profiles.py data/Lewis_transects.pdf data/transect_elevation.csv`; the vertices are read from the PDF's vector paths, and the marker positions match the report's tables within 0.3 m.
 
 **`species_clusters.csv`** (optional) — `species`, `cluster` (1 = Riverine … 3 = Tidal), `label`: the published cluster memberships (Fig. X2). When present, Stages 6f and 7e use them instead of the algorithmic partition. HCPC on the current scores does **not** reproduce them (it gives 9/15/6 species; published 14/13/3; ARI 0.35).
 
@@ -143,13 +147,13 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 - **Maxent prior:** pooled across all communities, including the focal one, with a small epsilon so no observed species has zero prior. A leave-one-transect-out prior would be stricter (TODO).
 - **Simulated data:** two scenarios (`CFF_SCENARIO`). `salinity` plants a salinity filter strengthening toward the coast: expect a negative `sal_c` mortality slope that steepens Upper → Lower and a positive 6e contrast. `succession` plants no salinity filter; one dominant, high-salinity-score species (SP01) survives better everywhere: expect a null `sal_c` contrast, 6e near zero, and 7e showing that dropping SP01 removes the composition signal. The mixture model may pick fewer than 3 clusters; that shows the assemblage test can fail.
 - **Survey years:** confirmed (t1 1996 everywhere; t2 2017 Upper/Lower, 2019 Middle), so `years_confirmed <- TRUE`. Mortality and recruitment use each transect's own interval.
-- **Hindcast AR(1):** `hindcast_ar1` defaults to 0.9 and, with real data, is read per transect from `data/hydro_model_summary.csv` (currently Upper 0.91, Lower 0.68).
+- **Hindcast AR(1):** `hindcast_ar1` defaults to 0.9 and, with real data, is read per transect from `data/hydro_model_summary.csv` (currently Upper 0.91, Middle 0.70 from the Gopher River rating residuals, Lower 0.69).
 - **Species-cluster labels:** 1 = lowest mean salinity score ("Riverine"), k = highest ("Tidal"). The 6f ratio is cluster 1 : cluster k.
 
 ## TODO (next steps)
 
 1. Recruit positions (`data/recruit_positions.csv`) and tolerance-score ranges (min/max in `traits.csv`).
-2. A Middle hindcast needs transect elevation (or another calibration source).
+2. Ground elevation of the Upper wells (to put Upper on the profile), the Gopher River gage datum, and which Lower well is at which end (currently inferred from correlation with Gopher River). A sub-daily (high-tide) flooding metric for Lower from 15-min stage.
 3. Full (non-quick) real-data run once inputs are settled. Add residual diagnostics (DHARMa) for the glmmTMB models.
 5. Optional: leave-one-transect-out maxent prior; transect-end edge correction for crowding; year-block bootstrap for the salinity bridge models.
 6. Consider splitting the single script into stage files under `R/` with a `run_all.R` driver once the analysis is stable.
