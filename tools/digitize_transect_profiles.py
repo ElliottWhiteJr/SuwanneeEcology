@@ -10,10 +10,14 @@ the beginning of the transect (upland end at MS and TK, riverbank at LK),
 as in the report. Dashed "estimated elevation" segments, which lie off the
 surveyed line (river banks), are not used.
 
-Usage: python3 tools/digitize_transect_profiles.py REPORT.pdf data/transect_elevation.csv
+It also reads the marker tables (Tables 5, 8, 12: marker number, distance
+from the beginning of the transect, latitude and longitude, NAD27) from the
+PDF text layer.
+
+Usage: python3 tools/digitize_transect_profiles.py REPORT.pdf data/transect_elevation.csv [data/transect_markers.csv]
 Needs pdfplumber.
 """
-import sys, csv
+import sys, csv, re
 import pdfplumber
 
 # page, x of 0 m, points per metre, y of 0 m, points per metre, transect length (m)
@@ -23,7 +27,27 @@ CAL = {
     "Lower":  dict(page=38, x0=138.6, xs=(542.5 - 138.6) / 160.0, y0=557.3, ys=(557.3 - 362.6) / 2.0, length=145.5),
 }
 
-def main(pdf_path, out_path):
+MARKER_TABLES = {"Upper": ("Table 5. Marker locations on MS", 67, 94),
+                 "Middle": ("Table 8. Marker locations on TK", 126, 140),
+                 "Lower": ("Table 12. Marker locations on LK", 160, 165)}
+ROW = re.compile(r"^\s*(\d{2,3})\s+([\d.]+)\s+(?:[\d.]+|-)\s+(\d+)º\s*(\d+)′\s*([\d.]+)″\s+(\d+)º\s*(\d+)′\s*([\d.]+)″")
+
+def markers(pdf):
+    out = []
+    for tr, (title, lo, hi) in MARKER_TABLES.items():
+        page = next(p for p in pdf.pages if title in (p.extract_text() or ""))
+        for line in page.extract_text(layout=True).splitlines():
+            m = ROW.match(line)
+            if m and lo <= int(m.group(1)) <= hi:
+                v = m.groups()
+                lat = int(v[2]) + int(v[3]) / 60 + float(v[4]) / 3600
+                lon = -(int(v[5]) + int(v[6]) / 60 + float(v[7]) / 3600)
+                out.append((tr, int(v[0]), float(v[1]), round(lat, 6), round(lon, 6)))
+        n = sum(1 for r in out if r[0] == tr)
+        assert n == hi - lo + 1, f"{tr}: read {n} markers, expected {hi - lo + 1}"
+    return out
+
+def main(pdf_path, out_path, markers_path=None):
     rows = []
     with pdfplumber.open(pdf_path) as pdf:
         for tr, c in CAL.items():
@@ -42,6 +66,12 @@ def main(pdf_path, out_path):
     with open(out_path, "w", newline="") as f:
         w = csv.writer(f); w.writerow(["transect", "dist_m", "z_ngvd29_m"]); w.writerows(rows)
     print("Wrote", out_path)
+    if markers_path:
+        with pdfplumber.open(pdf_path) as pdf:
+            mk = markers(pdf)
+        with open(markers_path, "w", newline="") as f:
+            w = csv.writer(f); w.writerow(["transect", "marker", "dist_m", "lat_nad27", "lon_nad27"]); w.writerows(mk)
+        print("Wrote", markers_path, f"({len(mk)} markers)")
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    main(*sys.argv[1:4])

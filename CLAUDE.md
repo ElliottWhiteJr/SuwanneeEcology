@@ -45,7 +45,8 @@ Survey and environmental data:
 CLAUDE.md                          this file
 R/cff_tolerance_filter_workflow.R  full annotated pipeline (single script)
 R/build_*.R, R/fetch_gage_data.R  build the input CSVs from the raw files
-tools/digitize_transect_profiles.py  transect elevation profiles from the USGS report PDF
+R/build_geometry.R                 Stage 0: marker blocks, block elevation, stem and well placement
+tools/digitize_transect_profiles.py  transect elevation profiles and marker tables from the USGS report PDF
 data/                              input CSVs (not committed; see data contract)
 cff_outputs/                       generated tables, figures, results .rds
 ```
@@ -97,6 +98,12 @@ Rscript R/cff_tolerance_filter_workflow.R
 **`hydro_daily.csv`** — `date`, `transect`, `wl_cm` (cm; 0 = ground surface, negative = below ground; profile-mean depth, or at Upper the well mean), `wl_se` (prediction SE), `frac_flooded`, `wse_m` (mean water-surface elevation, m NGVD29), `wl_observed_cm` (observed equivalent on well days), `driver_reconstructed` (river stage gap-filled that day), `wl_basis` (`profile`, `river` or `wells`). Built by `Rscript R/build_hydro_csv.R` from `data/Water.csv` (columns 1–7 only: Lower wells HL1/HL2, Upper wells MS1/MS2, and their means), `data/gage_daily.csv` and `data/transect_elevation.csv`. Also writes `data/hydro_wse_daily.csv` (water-surface elevation at each transect end, for depth at any position) and `data/hydro_model_summary.csv`, whose `lag1_resid_ar` the workflow reads as `hindcast_ar1` per transect.
 
 **`transect_elevation.csv`** — `transect`, `dist_m` (from the start of the transect as in the report: upland end at Upper and Middle, riverbank at Lower), `z_ngvd29_m`. Built by `python3 tools/digitize_transect_profiles.py data/Lewis_transects.pdf data/transect_elevation.csv`; the vertices are read from the PDF's vector paths, and the marker positions match the report's tables within 0.3 m.
+
+**`transect_markers.csv`** — `transect`, `marker`, `dist_m`, `lat_nad27`, `lon_nad27`, from the report's Tables 5, 8, 12 (third argument of the digitize tool). The tree workbook's marker rows match these distances exactly, so `trees.csv` positions share the report's origin.
+
+**`well_locations.csv`** — `transect`, `well` (HL1, HL2, MS1, MS2), `water_col` (column in `Water.csv`), `dist_m`, `ground_z_ngvd29_m` (surveyed, optional), `notes`. Entered by hand; `R/build_geometry.R` writes an empty template.
+
+**`transect_blocks.csv`**, **`tree_geometry.csv`** — written by `Rscript R/build_geometry.R`. Blocks are the intervals between consecutive markers (Upper 27, Middle 14, Lower 5; Upper's 5.3 m tail past marker 94 joins the last block), with area, profile elevation mean/min/max/sd and stem counts. `tree_geometry.csv` gives each stem's `block_id` and ground elevation from the profile.
 
 **`species_clusters.csv`** (optional) — `species`, `cluster` (1 = Riverine … 3 = Tidal), `label`: the published cluster memberships (Fig. X2). When present, Stages 6f and 7e use them instead of the algorithmic partition. HCPC on the current scores does **not** reproduce them (it gives 9/15/6 species; published 14/13/3; ARI 0.35).
 
@@ -151,6 +158,8 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 - **Species-cluster labels:** 1 = lowest mean salinity score ("Riverine"), k = highest ("Tidal"). The 6f ratio is cluster 1 : cluster k.
 
 ## TODO (next steps)
+
+0. Branch `geometry-workflow`: rebuild the workflow on marker blocks (replacing 30 m segments), with block elevation and well positions from Stage 0, split into stage files with a driver. Waiting on well locations.
 
 1. Recruit positions (`data/recruit_positions.csv`) and tolerance-score ranges (min/max in `traits.csv`).
 2. Ground elevation of the Upper wells (to put Upper on the profile), the Gopher River gage datum, and which Lower well is at which end (currently inferred from correlation with Gopher River). A sub-daily (high-tide) flooding metric for Lower from 15-min stage.
