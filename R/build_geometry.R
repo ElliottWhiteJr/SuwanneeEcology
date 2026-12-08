@@ -10,9 +10,11 @@
 ##    trees.csv               to place stems in blocks (distances share the
 ##                            report's origin: the workbook's marker rows match
 ##                            Tables 5, 8, 12 exactly)
-##    well_locations.csv      transect, well, water_col, dist_m, ground_z_ngvd29_m,
-##                            notes. A template with dist_m = NA is written on
-##                            the first run; fill it in.
+##    well_locations.csv      transect, well, water_col, lat, lon, coord_datum
+##                            (WGS84 / NAD83 / NAD27), dist_m (optional, instead
+##                            of or as a check on GPS), notes. Wells have no
+##                            surveyed elevation. A template is written on the
+##                            first run; fill it in.
 ##  Outputs (data/):
 ##    transect_blocks.csv     one row per block (marker interval): transect,
 ##                            block_id, block, marker_from, marker_to, from_m,
@@ -21,6 +23,12 @@
 ##                            z_min_m, z_max_m, z_sd_m, n_stems_t1, n_stems_t2
 ##    tree_geometry.csv       tree_id, block_id, z_ground_m (profile elevation at
 ##                            the stem; NA where the position is unknown)
+##    transect_markers_gps.csv  marker coordinates in NAD27 (report) and NAD83
+##                            (NADCON5), UTM 17N easting/northing, and the
+##                            profile elevation at each marker
+##    well_positions.csv      wells with distance along the line (from GPS by
+##                            snapping to the marker polyline), offset from the
+##                            line, block and profile ground elevation
 ##  Run from the project root:  Rscript R/build_geometry.R
 ##
 ##  Blocks are the intervals between consecutive survey markers, within the
@@ -116,23 +124,95 @@ blocks$n_stems_t2 <- as.integer(table(factor(tr$block_id[t2], blocks$block_id)))
 write.csv(blocks, file.path("data", "transect_blocks.csv"), row.names = FALSE)
 write.csv(tr[, c("tree_id", "block_id", "z_ground_m")], file.path("data", "tree_geometry.csv"), row.names = FALSE)
 
-## ---- wells --------------------------------------------------------------------------
+## ---- marker coordinates: NAD27 -> NAD83, UTM 17N -----------------------------------
+## The report gives marker coordinates in NAD27; GPS (WGS84 / NAD83) differs by
+## ~30 m here, so they are converted with NOAA's NADCON5 grid (0.15 m accuracy).
+## The grid is cached in data/proj/ (downloaded from cdn.proj.org on first use).
+proj_dir <- normalizePath(file.path("data", "proj"), mustWork = FALSE)
+dir.create(proj_dir, showWarnings = FALSE)
+for (f in c("us_noaa_nadcon5_nad27_nad83_1986_conus.tif", "us_noaa_conus.tif")) {
+  if (!file.exists(file.path(proj_dir, f)))
+    download.file(paste0("https://cdn.proj.org/", f), file.path(proj_dir, f), mode = "wb", quiet = TRUE)
+}
+stopifnot(file.exists(file.path(proj_dir, "us_noaa_nadcon5_nad27_nad83_1986_conus.tif")))
+Sys.setenv(PROJ_DATA = paste(proj_dir, Sys.getenv("PROJ_DATA", "/usr/share/proj"), sep = .Platform$path.sep),
+           PROJ_NETWORK = "OFF")
+suppressPackageStartupMessages(library(sf))
+crs_in <- c(NAD27 = 4267, NAD83 = 4269, WGS84 = 4326)
+utm <- 26917                                          # NAD83 / UTM zone 17N (m)
+mk83 <- st_transform(st_as_sf(mk, coords = c("lon_nad27", "lat_nad27"), crs = 4267, remove = FALSE), 4269)
+mk$lat_nad83 <- st_coordinates(mk83)[, 2]; mk$lon_nad83 <- st_coordinates(mk83)[, 1]
+xy <- st_coordinates(st_transform(mk83, utm)); mk$utm17n_e <- xy[, 1]; mk$utm17n_n <- xy[, 2]
+pl <- sf_proj_pipelines("EPSG:4267", "EPSG:4269", AOI = c(-83.2, 29.2, -82.9, 29.6))
+pl <- pl[pl$instantiable, ]
+if (!nrow(pl) || !grepl("nadcon|us_noaa", pl$definition[1]))
+  stop("NAD27 -> NAD83 would not use the NADCON grid; check data/proj/")
+nad_shift_m <- with(mk, sqrt(((lat_nad83 - lat_nad27) * 110860)^2 + ((lon_nad83 - lon_nad27) * 96900)^2))
+mk$z_ngvd29_m <- mapply(z_at, mk$transect, mk$dist_m)
+mk$site <- geom$site[match(mk$transect, geom$transect)]
+mk_out <- mk[, c("transect", "site", "marker", "dist_m", "lat_nad27", "lon_nad27", "lat_nad83", "lon_nad83",
+                 "utm17n_e", "utm17n_n", "z_ngvd29_m")]
+write.csv(mk_out, file.path("data", "transect_markers_gps.csv"), row.names = FALSE)
+gps_check <- do.call(rbind, lapply(split(mk, mk$transect), function(m) {
+  m <- m[order(m$dist_m), ]; d <- sqrt(diff(m$utm17n_e)^2 + diff(m$utm17n_n)^2)
+  data.frame(transect = m$transect[1], gps_path_m = sum(d), tabulated_m = max(m$dist_m),
+             max_interval_diff_m = max(abs(d - diff(m$dist_m))))
+}))
+
+## ---- wells: GPS position -> distance along the line, offset, profile elevation ---------
+## The marker polyline (UTM) carries the tabulated distances; a well is snapped to
+## the nearest point on it, and its distance is interpolated between the two
+## markers of that interval (so it is on the same scale as the tree distances).
+## The well has no surveyed elevation: its ground elevation is the profile
+## elevation at that distance (on the centre line; offset reported).
 wf <- file.path("data", "well_locations.csv")
-if (!file.exists(wf)) {
-  write.csv(data.frame(transect = c("Lower", "Lower", "Upper", "Upper"), well = c("HL1", "HL2", "MS1", "MS2"),
-                       water_col = c("HL1", "HL2", "MS1", "MS2"), dist_m = NA, ground_z_ngvd29_m = NA, notes = ""),
-            wf, row.names = FALSE, na = "")
-  cat("Wrote template", wf, "- fill in dist_m (and ground_z_ngvd29_m if surveyed)\n")
+tmpl <- data.frame(transect = c("Lower", "Lower", "Upper", "Upper"), well = c("HL1", "HL2", "MS1", "MS2"),
+                   water_col = c("HL1", "HL2", "MS1", "MS2"), lat = NA, lon = NA, coord_datum = "WGS84",
+                   dist_m = NA, notes = "")
+if (!file.exists(wf) || !"lat" %in% names(read.csv(wf))) {
+  write.csv(tmpl, wf, row.names = FALSE, na = "")
+  cat("Wrote template", wf, "- enter lat, lon (decimal degrees) and coord_datum (WGS84, NAD83 or NAD27),",
+      "or dist_m directly\n")
 }
 wl <- read.csv(wf, stringsAsFactors = FALSE)
-if (any(!is.na(wl$dist_m))) {
-  wl$block_id <- NA; wl$z_profile_m <- NA
-  for (i in which(!is.na(wl$dist_m))) {
-    wl$block_id[i] <- assign_block(wl$transect[i], wl$dist_m[i])
-    wl$z_profile_m[i] <- z_at(wl$transect[i], wl$dist_m[i])
+snap <- function(t, e, n) {
+  m <- mk[mk$transect == t, ]; m <- m[order(m$dist_m), ]
+  best <- list(d2 = Inf)
+  for (k in seq_len(nrow(m) - 1)) {
+    ax <- m$utm17n_e[k]; ay <- m$utm17n_n[k]; bx <- m$utm17n_e[k + 1] - ax; by <- m$utm17n_n[k + 1] - ay
+    f <- max(0, min(1, ((e - ax) * bx + (n - ay) * by) / (bx^2 + by^2)))
+    px <- ax + f * bx; py <- ay + f * by; d2 <- (e - px)^2 + (n - py)^2
+    if (d2 < best$d2) best <- list(d2 = d2, k = k, f = f, cross = bx * (n - ay) - by * (e - ax), dx = e - px)
   }
-  cat("\nWells (profile elevation at the stated position; compare with surveyed ground_z):\n")
-  print(wl[, c("transect", "well", "dist_m", "block_id", "z_profile_m", "ground_z_ngvd29_m")], row.names = FALSE, digits = 3)
+  ## past the last marker (Upper's line runs 5.3 m beyond marker 94): extend along the last interval
+  data.frame(dist_m = m$dist_m[best$k] + best$f * (m$dist_m[best$k + 1] - m$dist_m[best$k]),
+             offset_m = sqrt(best$d2), offset_dir = ifelse(sqrt(best$d2) < 0.5, "on line", ifelse(best$dx < 0, "W", "E")),
+             at_end = best$f %in% c(0, 1) && best$k %in% c(1, nrow(m) - 1))
+}
+has_gps <- !is.na(wl$lat) & !is.na(wl$lon)
+if (any(has_gps | !is.na(wl$dist_m))) {
+  wl$offset_m <- NA; wl$offset_dir <- NA; wl$dist_source <- ifelse(is.na(wl$dist_m), NA, "entered")
+  for (i in which(has_gps)) {
+    dat <- toupper(ifelse(is.na(wl$coord_datum[i]) || wl$coord_datum[i] == "", "WGS84", wl$coord_datum[i]))
+    stopifnot(dat %in% names(crs_in))
+    p <- st_coordinates(st_transform(st_sfc(st_point(c(wl$lon[i], wl$lat[i])), crs = crs_in[[dat]]), utm))
+    sn <- snap(wl$transect[i], p[1], p[2])
+    if (!is.na(wl$dist_m[i]) && abs(wl$dist_m[i] - sn$dist_m) > 5)
+      warning(wl$well[i], ": entered dist_m ", wl$dist_m[i], " differs from the GPS position (", round(sn$dist_m, 1), " m)")
+    if (is.na(wl$dist_m[i])) { wl$dist_m[i] <- sn$dist_m; wl$dist_source[i] <- "GPS" }
+    wl$offset_m[i] <- sn$offset_m; wl$offset_dir[i] <- sn$offset_dir
+    if (sn$offset_m > 15) warning(wl$well[i], " lies ", round(sn$offset_m), " m from the transect line - check the coordinates or datum")
+  }
+  ok <- !is.na(wl$dist_m)
+  wl$block_id <- NA; wl$z_ground_ngvd29_m <- NA
+  for (i in which(ok)) {
+    wl$block_id[i] <- assign_block(wl$transect[i], wl$dist_m[i])
+    wl$z_ground_ngvd29_m[i] <- z_at(wl$transect[i], wl$dist_m[i])
+  }
+  write.csv(wl, file.path("data", "well_positions.csv"), row.names = FALSE, na = "")
+  cat("\nWells (ground elevation = profile at the well's distance along the line):\n")
+  print(wl[, c("transect", "well", "dist_m", "dist_source", "offset_m", "offset_dir", "block_id", "z_ground_ngvd29_m")],
+        row.names = FALSE, digits = 3)
 } else cat("\nWell locations not yet entered in", wf, "\n")
 
 ## ---- report -------------------------------------------------------------------------
@@ -143,4 +223,5 @@ print(do.call(rbind, lapply(split(blocks, blocks$transect), function(b) data.fra
   blocks_with_t1_stems = sum(b$n_stems_t1 > 0), stems_t1 = sum(b$n_stems_t1), stems_t2 = sum(b$n_stems_t2)))), row.names = FALSE)
 cat(sprintf("\nStems without a position (no block): %d (%s)\n", sum(is.na(tr$block_id)),
             paste(names(table(tr$status[is.na(tr$block_id)])), table(tr$status[is.na(tr$block_id)]), sep = " ", collapse = ", ")))
-cat("Wrote data/transect_blocks.csv and data/tree_geometry.csv\n")
+cat("\nMarker coordinates vs tabulated distances (UTM 17N, NAD83):\n"); print(gps_check, digits = 4, row.names = FALSE)
+cat("Wrote data/transect_blocks.csv, data/tree_geometry.csv and data/transect_markers_gps.csv\n")

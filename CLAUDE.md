@@ -102,7 +102,11 @@ Rscript R/cff_tolerance_filter_workflow.R
 
 **`transect_markers.csv`** — `transect`, `marker`, `dist_m`, `lat_nad27`, `lon_nad27`, from the report's Tables 5, 8, 12 (third argument of the digitize tool). The tree workbook's marker rows match these distances exactly, so `trees.csv` positions share the report's origin.
 
-**`well_locations.csv`** — `transect`, `well` (HL1, HL2, MS1, MS2), `water_col` (column in `Water.csv`), `dist_m`, `ground_z_ngvd29_m` (surveyed, optional), `notes`. Entered by hand; `R/build_geometry.R` writes an empty template.
+**`well_locations.csv`** — `transect`, `well` (HL1, HL2, MS1, MS2), `water_col` (column in `Water.csv`), `lat`, `lon` (decimal degrees), `coord_datum` (`WGS84`, `NAD83` or `NAD27`), `dist_m` (optional: entered directly, or as a check on the GPS), `notes`. The wells have no surveyed elevation. Entered by hand; `R/build_geometry.R` writes an empty template.
+
+**`transect_markers_gps.csv`** — written by `R/build_geometry.R`: each marker's NAD27 coordinates (report), NAD83 coordinates (NADCON5 grid, 0.15 m; the shift here is ~30 m, about one block), UTM 17N easting/northing and profile elevation. The grid is cached in `data/proj/`, downloaded from `cdn.proj.org` (allowed in the SuwanneeEcology environment); the script stops if the transform would not use it. Marker coordinates agree with the tabulated distances within 3.4 m per interval (0.1″ rounding).
+
+**`well_positions.csv`** — written by `R/build_geometry.R` once wells are entered: each well snapped to the marker polyline in UTM, its distance interpolated between the two markers of that interval (the tree-distance scale), offset from the line and side, block, and ground elevation taken from the profile at that distance. Wells more than 15 m off the line are flagged.
 
 **`transect_blocks.csv`**, **`tree_geometry.csv`** — written by `Rscript R/build_geometry.R`. Blocks are the intervals between consecutive markers within the sampled stretch (Upper 24, Middle 14, Lower 5). Upper was sampled from 140 m onward only: the line before 140 m is dropped and the 140–150.5 m stub joins the next block (marker 69 → 71, 140–200 m); Upper's 5.3 m tail past marker 94 joins the last block. Each block has its sampled area (integrating the belt width, so blocks spanning a width change get a mixed area), mean `belt_width_m`, a `belt` description, profile elevation mean/min/max/sd and stem counts. `tree_geometry.csv` gives each stem's `block_id` and ground elevation from the profile.
 
