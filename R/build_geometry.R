@@ -29,9 +29,9 @@
 ##  69 -> 71). Where the line continues past the last marker (Upper: marker 94
 ##  at 1003.7 m, line 1009.0 m) the tail joins the last block.
 ##  Belt width varies along Upper: 10 m (5 m each side) at 5.3-413 m and
-##  825.6-902.2 m; 5 m on the west side only at 413-825.6 m and 902.2-1003.7 m.
+##  825.6-902.2 m; 5 m on the west side only at 413-825.6 m and 902.2-1009 m.
 ##  Block area integrates the belt width, so a block that spans a change in
-##  width gets the matching mixed area. The belt ends at marker 94 (1003.7 m). Distances: from the upland end at Upper and
+##  width gets the matching mixed area. The belt runs to the end of the line (1009 m). Distances: from the upland end at Upper and
 ##  Middle, from the riverbank at Lower (as in the report). Elevations: m NGVD29.
 ## =============================================================================
 
@@ -44,7 +44,7 @@ geom <- data.frame(transect = c("Upper", "Middle", "Lower"), site = c("MS", "TK"
 belt <- data.frame(
   transect = c("Upper", "Upper", "Upper", "Upper", "Middle", "Lower"),
   from_m   = c(5.3,   413.0, 825.6, 902.2,  0.0,   0.0),
-  to_m     = c(413.0, 825.6, 902.2, 1003.7, 411.9, 145.5),
+  to_m     = c(413.0, 825.6, 902.2, 1009.0, 411.9, 145.5),
   width_m  = c(10,    5,     10,    5,      5,     10),
   sides    = c("both", "W",  "both", "W",   "W",   "both"))
 ## sampled area (m2) between a and b: overlap of [a, b] with each belt stretch,
