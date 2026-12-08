@@ -12,13 +12,17 @@
 ##    data/transect_elevation.csv  land-surface profiles (m NGVD 1929) digitized
 ##                         from Lewis et al., USGS OFR 01-410, Figs 15, 21, 28
 ##                         (tools/digitize_transect_profiles.py)
+##    data/well_positions.csv  well distance along the line and ground elevation
+##                         from the profile (R/build_geometry.R; the wells have no
+##                         surveyed elevation)
 ##  Outputs:
 ##    data/hydro_daily.csv   date, transect, wl_cm, wl_se, frac_flooded, wse_m,
 ##                           wl_observed_cm, driver_reconstructed, wl_basis
 ##                           (CFF_HYDRO_OUT renames it, for sensitivity runs)
-##    data/hydro_wse_daily.csv  date, transect, wse_start_m, wse_end_m: water-
-##                           surface elevation (NGVD29) at each end, so depth at
-##                           any distance x is interp(wse) - z(x)
+##    data/hydro_wse_daily.csv  date, transect, well1, d1_m, wse1_m, well2, d2_m,
+##                           wse2_m: water-surface elevation (m NGVD29) at each
+##                           well; depth at distance x = WSE(x) - z(x), with WSE
+##                           linear between d1 and d2 and flat beyond them
 ##    data/hydro_model_summary.csv  fit statistics, incl. lag-1 residual
 ##                           autocorrelation (read by the workflow as hindcast_ar1)
 ##  Run from the project root:  Rscript R/build_hydro_csv.R
@@ -33,35 +37,33 @@
 ##  Gopher River stage) on those days + 17.4 cm (CFF_GR_DATUM_CM overrides).
 ##
 ##  TRANSECT WATER LEVEL. For each day the water-surface elevation (WSE) is
-##  interpolated linearly along the transect between its ends; depth(x) =
-##  WSE(x) - z(x). Reported per day:
+##  interpolated linearly between the two wells and held flat beyond them;
+##  depth(x) = WSE(x) - z(x). Reported per day:
 ##    wl_cm         profile-mean depth over the sampled stretch (cm; 0 = average
 ##                  ground surface; Upper sampled from 140 m only)
 ##    frac_flooded  share of the transect length with depth > 0
 ##  Hydroperiod in the workflow is the share of days with wl_cm > 0.
 ##
-##   Lower:  each well's WSE (= ground elevation at its end + well level) is
+##   Lower:  HL1 near marker 161 (28.7 m), HL2 near marker 165 (145.5 m, the
+##           inland end). Each well's WSE (= profile ground elevation at the
+##           well + well level) is
 ##           regressed on G, G^2, where G = Gopher River stage with its own linear
 ##           trend removed (referenced to t_ref); days before Gopher River's
 ##           2007-10 start (and gaps) use a rating on Wilcox discharge and the
 ##           detrended Cedar Key anomaly (R2 ~0.92). Local sea level rise is added
 ##           explicitly: + r_SLR * (t - t_ref), 2.13 +/- 0.18 mm/yr by default
 ##           (CFF_SLR_CM_YR; Cedar Key rose ~4 mm/yr over 1990-2018).
-##           End assignment: the well that tracks Gopher River more closely is
-##           put at the riverbank end (distance 0 in the report).
 ##   Middle: no wells. WSE = river level at rkm 19.8, a distance-weighted average
 ##           of Wilcox (rkm 53.8) and Gopher River (rkm 9.1) in NGVD29, the
 ##           Gopher River part detrended and given r_SLR as at Lower. Flat across
 ##           the transect. Assumes floodplain water tracks the river (groundwater
 ##           lag and below-ground levels are not modelled).
-##   Upper:  NOT profile-based yet. The profile ends (upland edge, natural levee)
-##           are ~1.9 m NGVD29, which would put the 2017-18 water table at ~1.9 m,
-##           above the river at Wilcox 11 km upstream (mean ~1.3 m). The wells are
-##           therefore not at those elevations; until their ground elevations are
-##           known, Upper keeps the well-referenced level (mean of the two wells,
-##           relative to the ground at the wells), regressed on Wilcox stage S, S^2
-##           (wl_basis = "wells"). Set upper_well_z_m to the wells' ground
-##           elevations (m NGVD29) to switch Upper to the profile.
+##   Upper:  as Lower, with Wilcox stage S as the driver, once MS1 and MS2 are
+##           placed in data/well_positions.csv. Until then Upper keeps the
+##           well-referenced level (mean of the two wells, relative to the ground
+##           at the wells; wl_basis = "wells"). The profile ends (upland edge,
+##           natural levee, ~1.9 m) cannot be the well sites: that would put the
+##           2017-18 water table above the river at Wilcox upstream.
 ##
 ##  wl_se: sqrt(prediction SE^2 + residual SD^2 + (SE of r_SLR * |t - t_ref|)^2
 ##              + (stage-reconstruction SD * dWSE/dG)^2), averaged over the ends.
@@ -76,7 +78,6 @@ wilcox_datum_cm <- -0.53 * 30.48                     # USGS, NGVD29
 rkm <- c(Wilcox = 53.8, Gopher = 9.1, Middle = 19.8)   # manuscript; Lewis et al. Table 1
 len <- c(Upper = 1009.0, Middle = 411.9, Lower = 145.5)
 t_ref <- 2017.5                                      # mid-point of the resurvey well records
-upper_well_z_m <- c(start = NA, end = NA)            # ground elevation of MS1, MS2 (m NGVD29)
 
 ## ---- inputs ----------------------------------------------------------------------
 w <- read.csv(file.path("data", "Water.csv"), check.names = FALSE, stringsAsFactors = FALSE)[, 1:7]
@@ -134,10 +135,12 @@ slr    <- r_slr_cm_yr * (g$t - t_ref)
 slr_se <- r_slr_se_cm_yr * abs(g$t - t_ref)
 
 ## ---- helpers --------------------------------------------------------------------------
-## daily transect summary from end WSEs (m NGVD29) on the profile grid
-profile_summary <- function(tr, wse0, wse1) {
-  x <- grid[[tr]] / len[[tr]]; z <- zg[[tr]]
-  dep <- outer(wse0, 1 - x) + outer(wse1, x) - matrix(z, length(wse0), length(z), byrow = TRUE)
+## Daily transect summary on the profile grid. WSE (m NGVD29) is linear between
+## the two wells at distances d1 < d2 and flat beyond them.
+profile_summary <- function(tr, wse1, wse2, d1 = 0, d2 = len[[tr]]) {
+  f <- pmin(1, pmax(0, (grid[[tr]] - d1) / (d2 - d1)))
+  z <- zg[[tr]]
+  dep <- outer(wse1, 1 - f) + outer(wse2, f) - matrix(z, length(wse1), length(z), byrow = TRUE)
   list(wl_cm = 100 * rowMeans(dep), frac = rowMeans(dep > 0))
 }
 fit_end <- function(y, driver, nd_driver) {          # quadratic regression of y on the driver
@@ -147,29 +150,40 @@ fit_end <- function(y, driver, nd_driver) {          # quadratic regression of y
   list(m = m, fit = p$fit, se = sqrt(p$se.fit^2 + summary(m)$sigma^2), n = nrow(d),
        slope = coef(m)[2] + 2 * coef(m)[3] * nd_driver)
 }
-cal_rows <- function(y) match(w$date[!is.na(y)], g$date)
 
-## ---- Lower: two wells, profile-based ------------------------------------------------
-gw <- merge(g[, c("date", "stage_gr_cm")], w[, c("date", "lk_a", "lk_b")], by = "date")
-r_a <- with(gw, cor(lk_a, stage_gr_cm, use = "complete.obs"))
-r_b <- with(gw, cor(lk_b, stage_gr_cm, use = "complete.obs"))
-lk_river <- if (r_b >= r_a) "lk_b" else "lk_a"; lk_inland <- setdiff(c("lk_a", "lk_b"), lk_river)
-z_lo <- c(start = z_at("Lower", 0), end = z_at("Lower", len[["Lower"]]))
+## Well positions from R/build_geometry.R (data/well_positions.csv): distance
+## along the line and ground elevation from the profile. Water.csv columns:
+## lk_a = HL1, lk_b = HL2, ms_a = MS1, ms_b = MS2.
+wp_file <- file.path("data", "well_positions.csv")
+wp <- if (file.exists(wp_file)) read.csv(wp_file, stringsAsFactors = FALSE) else NULL
+well_pos <- function(tr, wells) {
+  if (is.null(wp)) return(NULL)
+  r <- wp[match(wells, wp$well), ]
+  if (any(is.na(r$dist_m)) || any(r$transect != tr)) return(NULL)
+  data.frame(well = wells, dist_m = r$dist_m, z_m = r$z_ground_ngvd29_m)
+}
+
+## ---- Lower: two wells at their surveyed positions ------------------------------------
+pos_lo <- well_pos("Lower", c("HL1", "HL2"))
+if (is.null(pos_lo)) stop("Lower well positions missing: enter HL1/HL2 in data/well_locations.csv and run R/build_geometry.R")
 Gw <- g$G[match(w$date, g$date)]
 cal <- !is.na(w$lk) & !is.na(Gw) & !g$G_reconstructed[match(w$date, g$date)]   # both wells, observed Gopher River stage
-e0 <- fit_end(ifelse(cal, 100 * z_lo[["start"]] + w[[lk_river]],  NA), Gw, g$G)
-e1 <- fit_end(ifelse(cal, 100 * z_lo[["end"]]   + w[[lk_inland]], NA), Gw, g$G)
-wse0 <- (e0$fit + slr) / 100; wse1 <- (e1$fit + slr) / 100
-ps <- profile_summary("Lower", wse0, wse1)
-rec_se <- ifelse(g$G_reconstructed, abs((e0$slope + e1$slope) / 2) * gr_sigma, 0)
-obs_lo <- profile_summary("Lower", (100 * z_lo[["start"]] + w[[lk_river]]) / 100, (100 * z_lo[["end"]] + w[[lk_inland]]) / 100)
+e1 <- fit_end(ifelse(cal, 100 * pos_lo$z_m[1] + w$lk_a, NA), Gw, g$G)   # HL1
+e2 <- fit_end(ifelse(cal, 100 * pos_lo$z_m[2] + w$lk_b, NA), Gw, g$G)   # HL2
+wse1 <- (e1$fit + slr) / 100; wse2 <- (e2$fit + slr) / 100
+ps <- profile_summary("Lower", wse1, wse2, pos_lo$dist_m[1], pos_lo$dist_m[2])
+rec_se <- ifelse(g$G_reconstructed, abs((e1$slope + e2$slope) / 2) * gr_sigma, 0)
+obs_lo <- profile_summary("Lower", pos_lo$z_m[1] + w$lk_a / 100, pos_lo$z_m[2] + w$lk_b / 100,
+                          pos_lo$dist_m[1], pos_lo$dist_m[2])
 lower <- data.frame(date = g$date, transect = "Lower", wl_cm = ps$wl_cm,
-                    wl_se = sqrt(((e0$se + e1$se) / 2)^2 + slr_se^2 + rec_se^2),
-                    frac_flooded = ps$frac, wse_m = (wse0 + wse1) / 2,
+                    wl_se = sqrt(((e1$se + e2$se) / 2)^2 + slr_se^2 + rec_se^2),
+                    frac_flooded = ps$frac, wse_m = (wse1 + wse2) / 2,
                     wl_observed_cm = obs_lo$wl_cm[match(g$date, w$date)],
                     driver_reconstructed = g$G_reconstructed, wl_basis = "profile")
-wse_lo <- data.frame(date = g$date, transect = "Lower", wse_start_m = wse0, wse_end_m = wse1)
-res_lo <- (resid(e0$m) + resid(e1$m)) / 2
+wse_lo <- data.frame(date = g$date, transect = "Lower", well1 = "HL1", d1_m = pos_lo$dist_m[1], wse1_m = wse1,
+                     well2 = "HL2", d2_m = pos_lo$dist_m[2], wse2_m = wse2)
+res_lo <- (resid(e1$m) + resid(e2$m)) / 2
+cor_gr <- c(HL1 = cor(w$lk_a[cal], Gw[cal]), HL2 = cor(w$lk_b[cal], Gw[cal]))
 
 ## ---- Middle: distance-weighted river level, profile-based ------------------------------
 w_gr <- (rkm[["Wilcox"]] - rkm[["Middle"]]) / (rkm[["Wilcox"]] - rkm[["Gopher"]])
@@ -180,22 +194,27 @@ middle <- data.frame(date = g$date, transect = "Middle", wl_cm = ps$wl_cm,
                                   ((1 - w_gr) * ifelse(g$stage_filled, sd(resid(rating)), 0))^2),
                      frac_flooded = ps$frac, wse_m = riv_cm / 100, wl_observed_cm = NA,
                      driver_reconstructed = g$G_reconstructed, wl_basis = "river")
-wse_mi <- data.frame(date = g$date, transect = "Middle", wse_start_m = riv_cm / 100, wse_end_m = riv_cm / 100)
+wse_mi <- data.frame(date = g$date, transect = "Middle", well1 = "river", d1_m = 0, wse1_m = riv_cm / 100,
+                     well2 = "river", d2_m = len[["Middle"]], wse2_m = riv_cm / 100)
 
 ## ---- Upper ------------------------------------------------------------------------
 Sw <- g$S[match(w$date, g$date)]
-if (all(!is.na(upper_well_z_m))) {
+pos_up <- well_pos("Upper", c("MS1", "MS2"))
+if (!is.null(pos_up)) {
+  if (pos_up$dist_m[1] > pos_up$dist_m[2]) stop("expected MS1 upstream of MS2 along the line")
   cal <- !is.na(w$ms) & !is.na(Sw)
-  u0 <- fit_end(ifelse(cal, 100 * upper_well_z_m[["start"]] + w$ms_a, NA), Sw, g$S)
-  u1 <- fit_end(ifelse(cal, 100 * upper_well_z_m[["end"]]   + w$ms_b, NA), Sw, g$S)
-  ps <- profile_summary("Upper", u0$fit / 100, u1$fit / 100)
-  obs_up <- profile_summary("Upper", (100 * upper_well_z_m[["start"]] + w$ms_a) / 100, (100 * upper_well_z_m[["end"]] + w$ms_b) / 100)
+  u1 <- fit_end(ifelse(cal, 100 * pos_up$z_m[1] + w$ms_a, NA), Sw, g$S)
+  u2 <- fit_end(ifelse(cal, 100 * pos_up$z_m[2] + w$ms_b, NA), Sw, g$S)
+  ps <- profile_summary("Upper", u1$fit / 100, u2$fit / 100, pos_up$dist_m[1], pos_up$dist_m[2])
+  obs_up <- profile_summary("Upper", pos_up$z_m[1] + w$ms_a / 100, pos_up$z_m[2] + w$ms_b / 100,
+                            pos_up$dist_m[1], pos_up$dist_m[2])
   upper <- data.frame(date = g$date, transect = "Upper", wl_cm = ps$wl_cm,
-                      wl_se = (u0$se + u1$se) / 2, frac_flooded = ps$frac, wse_m = (u0$fit + u1$fit) / 200,
+                      wl_se = (u1$se + u2$se) / 2, frac_flooded = ps$frac, wse_m = (u1$fit + u2$fit) / 200,
                       wl_observed_cm = obs_up$wl_cm[match(g$date, w$date)],
                       driver_reconstructed = g$stage_filled, wl_basis = "profile")
-  wse_up <- data.frame(date = g$date, transect = "Upper", wse_start_m = u0$fit / 100, wse_end_m = u1$fit / 100)
-  res_up <- (resid(u0$m) + resid(u1$m)) / 2; n_up <- u0$n; r2_up <- NA
+  wse_up <- data.frame(date = g$date, transect = "Upper", well1 = "MS1", d1_m = pos_up$dist_m[1], wse1_m = u1$fit / 100,
+                       well2 = "MS2", d2_m = pos_up$dist_m[2], wse2_m = u2$fit / 100)
+  res_up <- (resid(u1$m) + resid(u2$m)) / 2; n_up <- u1$n; r2_up <- mean(c(summary(u1$m)$r.squared, summary(u2$m)$r.squared))
 } else {
   u <- fit_end(ifelse(!is.na(Sw), w$ms, NA), Sw, g$S)
   upper <- data.frame(date = g$date, transect = "Upper", wl_cm = u$fit, wl_se = u$se,
@@ -206,7 +225,7 @@ if (all(!is.na(upper_well_z_m))) {
 
 hydro <- rbind(upper, middle, lower)
 hydro <- hydro[!is.na(hydro$wl_cm), ]
-wse <- rbind(wse_up, wse_mi, wse_lo); wse <- wse[!is.na(wse$wse_start_m), ]
+wse <- rbind(wse_up, wse_mi, wse_lo); wse <- wse[!is.na(wse$wse1_m), ]
 write.csv(hydro, file.path("data", out_name), row.names = FALSE)
 if (out_name == "hydro_daily.csv") write.csv(wse, file.path("data", "hydro_wse_daily.csv"), row.names = FALSE)
 
@@ -215,9 +234,9 @@ smry <- data.frame(
   transect = c("Upper", "Middle", "Lower"),
   wl_basis = c(upper$wl_basis[1], "river", "profile"),
   driver = c("Wilcox stage", sprintf("%.3f x Wilcox + %.3f x Gopher River (detrended) + SLR, NGVD29", 1 - w_gr, w_gr),
-             sprintf("Gopher River stage (detrended) + SLR; river-end well %s", lk_river)),
-  n_cal_days = c(n_up, NA, e0$n),
-  r2 = c(r2_up, NA, mean(c(r2(e0$m), r2(e1$m)))),
+             sprintf("Gopher River stage (detrended) + SLR; HL1 at %.1f m, HL2 at %.1f m", pos_lo$dist_m[1], pos_lo$dist_m[2])),
+  n_cal_days = c(n_up, NA, e1$n),
+  r2 = c(r2_up, NA, mean(c(r2(e1$m), r2(e2$m)))),
   lag1_resid_ar = c(acf(res_up, plot = FALSE)$acf[2], gr_res_ar, acf(res_lo, plot = FALSE)$acf[2]),
   pct_days_driver_reconstructed = c(100 * mean(upper$driver_reconstructed), 100 * mean(g$G_reconstructed), 100 * mean(g$G_reconstructed)))
 write.csv(smry, file.path("data", "hydro_model_summary.csv"), row.names = FALSE)
@@ -230,9 +249,9 @@ cat(sprintf("Gopher River rating (2007-2018): R2 = %.3f, residual SD = %.1f cm, 
 cat(sprintf("Gopher River datum: %.1f cm NGVD29 (estimated %.1f from %d low-flow days; Cedar Key MSL = %.1f cm NGVD29)\n",
             gr_datum_cm, gr_datum_est, sum(low), ck_msl_ngvd_cm))
 cat(sprintf("Middle river level: weight %.3f Gopher River, %.3f Wilcox\n", w_gr, 1 - w_gr))
-cat(sprintf("Lower: river-end well = %s (r with Gopher River %.2f vs %.2f); end ground %.2f / %.2f m, profile mean %.2f m; R2 %.3f / %.3f\n",
-            lk_river, max(r_a, r_b), min(r_a, r_b), z_lo[1], z_lo[2], mean(zg$Lower), r2(e0$m), r2(e1$m)))
-if (upper$wl_basis[1] == "wells") cat("Upper: well-referenced (ground elevation of the wells unknown)\n")
+cat(sprintf("Lower: HL1 at %.1f m (ground %.2f m), HL2 at %.1f m (ground %.2f m); profile mean %.2f m; R2 %.3f / %.3f; r with Gopher River %.2f / %.2f\n",
+            pos_lo$dist_m[1], pos_lo$z_m[1], pos_lo$dist_m[2], pos_lo$z_m[2], mean(zg$Lower), r2(e1$m), r2(e2$m), cor_gr[1], cor_gr[2]))
+if (upper$wl_basis[1] == "wells") cat("Upper: well-referenced (MS1/MS2 positions not yet entered)\n")
 cat("\nWrote", file.path("data", out_name), "\n"); print(smry, digits = 3, row.names = FALSE)
 cat("\nHindcast 1990-2018: mean +/- SD of wl_cm, hydroperiod (share of days wl_cm > 0), mean share of transect flooded:\n")
 print(do.call(rbind, lapply(split(hydro, hydro$transect), function(h) data.frame(
