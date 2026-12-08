@@ -8,7 +8,8 @@
 ##    transect_blocks.csv     R/build_geometry.R (block_id, from_m, to_m, ...)
 ##    transect_elevation.csv  digitized profiles (m NGVD29)
 ##    hydro_wse_daily.csv     R/build_hydro_csv.R: WSE at the two wells (Middle:
-##                            river level, flat across the line)
+##                            floodplain level from the retention curve, flat
+##                            across the line) and river_hi_m (river daily high)
 ##    Water.csv, well_positions.csv  observed well levels and ground at the
 ##                            wells, for the calibration check
 ##    hydro_daily.csv         R/build_hydro_csv.R: wl_se (taken as the SE of the
@@ -21,7 +22,10 @@
 ##                            share allowing for WSE uncertainty: mean of
 ##                            pnorm(depth / se)), depth_low_cm (depth at the
 ##                            block's lowest point), wse_se_cm,
-##                            driver_reconstructed, driver_extrapolated
+##                            driver_reconstructed, driver_extrapolated,
+##                            depth_hi_cm, frac_flooded_hi (Lower only: the same
+##                            at the day's high tide, water = max(WSE, river
+##                            daily high river_hi_m); NA elsewhere)
 ##    block_hydro_annual.csv  per block x year: depth_mean_cm, depth_sd_cm,
 ##                            hydroperiod (share of days depth_cm > 0),
 ##                            hydroperiod_gs (same, growing season), area_flooded
@@ -30,7 +34,9 @@
 ##                            depth_low_cm > 0), max_run_days (longest run of
 ##                            depth_cm > 0), n_days, n_reconstructed,
 ##                            n_extrapolated (days with the driver outside its
-##                            calibration range)
+##                            calibration range); hydroperiod_hi, area_flooded_hi
+##                            (Lower: share of days depth_hi_cm > 0, mean
+##                            frac_flooded_hi)
 ##    block_hydro_calibration.csv  per block, days with both wells observed:
 ##                            hydroperiod and mean/min depth from observed vs
 ##                            hindcast WSE (Upper and Lower; Middle has no wells)
@@ -55,6 +61,11 @@
 ##  calibrated range in drought years (10-22% of days in 1999-2002, 2007,
 ##  2011-12; driver_extrapolated), where the hindcast cannot dry these blocks.
 ##  Treat Upper hydroperiods of the low blocks as upper bounds.
+##  High tide (Lower). Daily means miss flooding at high tide; Light et al. (2002)
+##  record tidal inundation as daily at LK. The high-tide measures let river water
+##  over the whole block whenever the daily high exceeds the ground. Middle is
+##  not given them: its swamp is rarely reached by tides (Light: monthly), and its
+##  WSE is already driven by the daily high through the retention curve.
 ##  Growing season: CFF_GS_MONTHS (default 3-11, March-November).
 ##  Survey years: t1 1996 all transects; t2 2017 Upper and Lower, 2019 Middle.
 ## =============================================================================
@@ -82,6 +93,7 @@ obs_wse <- function(well, dates) {
   wpos$z_ground_ngvd29_m[wpos$well == well] + wl[[well]][match(dates, wl$date)] / 100
 }
 
+hi_transects <- "Lower"
 daily <- list(); calchk <- list()
 for (t in unique(blk$transect)) {
   w <- wse[wse$transect == t, ]
@@ -110,6 +122,12 @@ for (t in unique(blk$transect)) {
       wse_se_cm = h$wl_se,
       driver_reconstructed = h$driver_reconstructed,
       driver_extrapolated = h$driver_extrapolated)
+    if (t %in% hi_transects && "river_hi_m" %in% names(w)) {
+      wl_mat <- outer(w$wse1_m, 1 - f) + outer(w$wse2_m, f)
+      dep_hi <- pmax(wl_mat, w$river_hi_m) - matrix(z, nrow(w), length(x), byrow = TRUE)
+      daily[[b$block_id]]$depth_hi_cm <- 100 * drop(dep_hi %*% wt)
+      daily[[b$block_id]]$frac_flooded_hi <- drop((dep_hi > 0) %*% wt)
+    } else { daily[[b$block_id]]$depth_hi_cm <- NA_real_; daily[[b$block_id]]$frac_flooded_hi <- NA_real_ }
     o1 <- obs_wse(w$well1[ok][1], w$date); o2 <- obs_wse(w$well2[ok][1], w$date)
     k <- !is.na(o1) & !is.na(o2)
     if (any(k)) {
@@ -139,7 +157,9 @@ summarise <- function(d) {
              any_flooded = mean(d$depth_low_cm > 0, na.rm = TRUE),
              max_run_days = max_run(d$depth_cm > 0),
              n_days = sum(!is.na(d$depth_cm)), n_reconstructed = sum(d$driver_reconstructed %in% TRUE),
-             n_extrapolated = sum(d$driver_extrapolated %in% TRUE))
+             n_extrapolated = sum(d$driver_extrapolated %in% TRUE),
+             hydroperiod_hi = if (all(is.na(d$depth_hi_cm))) NA_real_ else mean(d$depth_hi_cm > 0, na.rm = TRUE),
+             area_flooded_hi = if (all(is.na(d$frac_flooded_hi))) NA_real_ else mean(d$frac_flooded_hi, na.rm = TRUE))
 }
 daily$year <- as.integer(substr(daily$date, 1, 4))
 ann <- do.call(rbind, lapply(split(daily, list(daily$block_id, daily$year), drop = TRUE), function(d)

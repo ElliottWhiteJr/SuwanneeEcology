@@ -19,6 +19,8 @@
 ##                 before 2026); NA before 2007-10-01 and on days with < 80 of 96
 ##                 readings
 ##    stage_gr_n   instantaneous readings behind stage_gr_cm
+##    stage_gr_hi_cm, stage_gr_lo_cm  Gopher River daily maximum / minimum of the
+##                 15-min gage height (cm, gage datum); NA where stage_gr_cm is NA
 ##    sal_wp_ppt   West Pass at Suwannee (USGS 291930083082800, ~0.7 km from the
 ##                 Lower transect) daily mean salinity (00480), mean of the
 ##                 sensors reporting; 1995-08-24 to 2000-10-24 (single sensor
@@ -31,6 +33,9 @@
 ##                 cm relative to MSL (current tidal datum epoch); days with
 ##                 fewer than 20 hourly values are NA
 ##    sl_n_hours   hourly values behind sl_cm
+##    sl_hi_cm, sl_lo_cm  Cedar Key daily maximum / minimum hourly height (cm
+##                 MSL); NA where sl_cm is NA. Hourly values miss the exact peak
+##                 by a few cm.
 ## =============================================================================
 
 start <- as.Date("1990-01-01"); end <- as.Date("2018-12-31")
@@ -89,9 +94,10 @@ usgs_iv_year <- function(site, parm, y) {
 }
 gr_iv <- do.call(rbind, lapply(2007:as.integer(format(end, "%Y")), function(y) usgs_iv_year("02323592", "00065", y)))
 gr_iv <- gr_iv[!is.na(gr_iv$x), ]
-gr_st <- aggregate(x ~ date, gr_iv, function(z) c(mean = mean(z), n = length(z)))
-gr_st <- data.frame(date = gr_st$date, cm = 30.48 * gr_st$x[, "mean"], n = gr_st$x[, "n"])
-gr_st$cm[gr_st$n < 80] <- NA
+gr_st <- aggregate(x ~ date, gr_iv, function(z) c(mean = mean(z), hi = max(z), lo = min(z), n = length(z)))
+gr_st <- data.frame(date = gr_st$date, cm = 30.48 * gr_st$x[, "mean"], hi = 30.48 * gr_st$x[, "hi"],
+                    lo = 30.48 * gr_st$x[, "lo"], n = gr_st$x[, "n"])
+gr_st[gr_st$n < 80, c("cm", "hi", "lo")] <- NA
 
 ## ---- NOAA hourly heights, one request per year -------------------------------
 noaa_year <- function(y) {
@@ -103,9 +109,10 @@ noaa_year <- function(y) {
   data.frame(date = as.Date(substr(d[["Date Time"]], 1, 10)), wl_m = suppressWarnings(as.numeric(d[["Water Level"]])))
 }
 hh <- do.call(rbind, lapply(as.integer(format(start, "%Y")):as.integer(format(end, "%Y")), noaa_year))
-sl <- aggregate(wl_m ~ date, hh, function(x) c(mean = mean(x), n = length(x)))
-sl <- data.frame(date = sl$date, sl_cm = 100 * sl$wl_m[, "mean"], sl_n_hours = sl$wl_m[, "n"])
-sl$sl_cm[sl$sl_n_hours < 20] <- NA
+sl <- aggregate(wl_m ~ date, hh, function(x) c(mean = mean(x), hi = max(x), lo = min(x), n = length(x)))
+sl <- data.frame(date = sl$date, sl_cm = 100 * sl$wl_m[, "mean"], sl_hi_cm = 100 * sl$wl_m[, "hi"],
+                 sl_lo_cm = 100 * sl$wl_m[, "lo"], sl_n_hours = sl$wl_m[, "n"])
+sl[sl$sl_n_hours < 20, c("sl_cm", "sl_hi_cm", "sl_lo_cm")] <- NA
 
 ## ---- assemble -----------------------------------------------------------------
 g <- data.frame(date = seq(start, end, by = "day"))
@@ -115,11 +122,15 @@ g$sal_gr_ppt <- sal$value[match(g$date, sal$date)]
 g$sal_gr_n   <- ifelse(is.na(g$sal_gr_ppt), 0L, sal$n[match(g$date, sal$date)])
 g$stage_gr_cm <- gr_st$cm[match(g$date, gr_st$date)]
 g$stage_gr_n  <- gr_st$n[match(g$date, gr_st$date)]
+g$stage_gr_hi_cm <- gr_st$hi[match(g$date, gr_st$date)]
+g$stage_gr_lo_cm <- gr_st$lo[match(g$date, gr_st$date)]
 g$sal_wp_ppt <- wps$value[match(g$date, wps$date)]
 g$sal_wp_n   <- ifelse(is.na(g$sal_wp_ppt), 0L, wps$n[match(g$date, wps$date)])
 g$sc_gr_uScm <- sc$value[match(g$date, sc$date)]
 g$sl_cm      <- sl$sl_cm[match(g$date, sl$date)]
 g$sl_n_hours <- sl$sl_n_hours[match(g$date, sl$date)]
+g$sl_hi_cm   <- sl$sl_hi_cm[match(g$date, sl$date)]
+g$sl_lo_cm   <- sl$sl_lo_cm[match(g$date, sl$date)]
 write.csv(g, file.path("data", "gage_daily.csv"), row.names = FALSE)
 
 cat("Wrote data/gage_daily.csv:", nrow(g), "days\n")
