@@ -17,7 +17,9 @@
 ##                         surveyed elevation)
 ##  Outputs:
 ##    data/hydro_daily.csv   date, transect, wl_cm, wl_se, frac_flooded, wse_m,
-##                           wl_observed_cm, driver_reconstructed, wl_basis
+##                           wl_observed_cm, driver_reconstructed, wl_basis,
+##                           driver_extrapolated (driver outside its calibration
+##                           range; FALSE at Middle, which has no fitted curve)
 ##                           (CFF_HYDRO_OUT renames it, for sensitivity runs)
 ##    data/hydro_wse_daily.csv  date, transect, well1, d1_m, wse1_m, well2, d2_m,
 ##                           wse2_m: water-surface elevation (m NGVD29) at each
@@ -143,6 +145,12 @@ profile_summary <- function(tr, wse1, wse2, d1 = 0, d2 = len[[tr]]) {
   dep <- outer(wse1, 1 - f) + outer(wse2, f) - matrix(z, length(wse1), length(z), byrow = TRUE)
   list(wl_cm = 100 * rowMeans(dep), frac = rowMeans(dep > 0))
 }
+## TRUE where the driver lies outside the range it was calibrated on (the
+## quadratic is then extrapolated; at Upper it turns up below S ~ 52 cm and
+## overshoots the river above the calibrated maximum)
+outside_cal <- function(y, driver, nd_driver) {
+  r <- range(driver[!is.na(y) & !is.na(driver)]); nd_driver < r[1] | nd_driver > r[2]
+}
 fit_end <- function(y, driver, nd_driver) {          # quadratic regression of y on the driver
   d <- data.frame(y = y, x = driver)[!is.na(y) & !is.na(driver), ]
   m <- lm(y ~ x + I(x^2), d)
@@ -179,7 +187,8 @@ lower <- data.frame(date = g$date, transect = "Lower", wl_cm = ps$wl_cm,
                     wl_se = sqrt(((e1$se + e2$se) / 2)^2 + slr_se^2 + rec_se^2),
                     frac_flooded = ps$frac, wse_m = (wse1 + wse2) / 2,
                     wl_observed_cm = obs_lo$wl_cm[match(g$date, w$date)],
-                    driver_reconstructed = g$G_reconstructed, wl_basis = "profile")
+                    driver_reconstructed = g$G_reconstructed, wl_basis = "profile",
+                    driver_extrapolated = outside_cal(ifelse(cal, w$lk, NA), Gw, g$G))
 wse_lo <- data.frame(date = g$date, transect = "Lower", well1 = "HL1", d1_m = pos_lo$dist_m[1], wse1_m = wse1,
                      well2 = "HL2", d2_m = pos_lo$dist_m[2], wse2_m = wse2)
 res_lo <- (resid(e1$m) + resid(e2$m)) / 2
@@ -193,7 +202,8 @@ middle <- data.frame(date = g$date, transect = "Middle", wl_cm = ps$wl_cm,
                      wl_se = sqrt((w_gr * ifelse(g$G_reconstructed, gr_sigma, 0))^2 + (w_gr * slr_se)^2 +
                                   ((1 - w_gr) * ifelse(g$stage_filled, sd(resid(rating)), 0))^2),
                      frac_flooded = ps$frac, wse_m = riv_cm / 100, wl_observed_cm = NA,
-                     driver_reconstructed = g$G_reconstructed, wl_basis = "river")
+                     driver_reconstructed = g$G_reconstructed, wl_basis = "river",
+                     driver_extrapolated = FALSE)
 wse_mi <- data.frame(date = g$date, transect = "Middle", well1 = "river", d1_m = 0, wse1_m = riv_cm / 100,
                      well2 = "river", d2_m = len[["Middle"]], wse2_m = riv_cm / 100)
 
@@ -211,7 +221,8 @@ if (!is.null(pos_up)) {
   upper <- data.frame(date = g$date, transect = "Upper", wl_cm = ps$wl_cm,
                       wl_se = (u1$se + u2$se) / 2, frac_flooded = ps$frac, wse_m = (u1$fit + u2$fit) / 200,
                       wl_observed_cm = obs_up$wl_cm[match(g$date, w$date)],
-                      driver_reconstructed = g$stage_filled, wl_basis = "profile")
+                      driver_reconstructed = g$stage_filled, wl_basis = "profile",
+                      driver_extrapolated = outside_cal(ifelse(cal, w$ms, NA), Sw, g$S))
   wse_up <- data.frame(date = g$date, transect = "Upper", well1 = "MS1", d1_m = pos_up$dist_m[1], wse1_m = u1$fit / 100,
                        well2 = "MS2", d2_m = pos_up$dist_m[2], wse2_m = u2$fit / 100)
   res_up <- (resid(u1$m) + resid(u2$m)) / 2; n_up <- u1$n; r2_up <- mean(c(summary(u1$m)$r.squared, summary(u2$m)$r.squared))
@@ -219,7 +230,8 @@ if (!is.null(pos_up)) {
   u <- fit_end(ifelse(!is.na(Sw), w$ms, NA), Sw, g$S)
   upper <- data.frame(date = g$date, transect = "Upper", wl_cm = u$fit, wl_se = u$se,
                       frac_flooded = NA, wse_m = NA, wl_observed_cm = w$ms[match(g$date, w$date)],
-                      driver_reconstructed = g$stage_filled, wl_basis = "wells")
+                      driver_reconstructed = g$stage_filled, wl_basis = "wells",
+                      driver_extrapolated = outside_cal(w$ms, Sw, g$S))
   wse_up <- NULL; res_up <- resid(u$m); n_up <- u$n; r2_up <- summary(u$m)$r.squared
 }
 

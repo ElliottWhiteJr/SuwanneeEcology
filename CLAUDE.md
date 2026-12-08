@@ -46,7 +46,9 @@ Survey and environmental data:
 CLAUDE.md                          this file
 R/cff_tolerance_filter_workflow.R  full annotated pipeline (single script)
 R/build_*.R, R/fetch_gage_data.R  build the input CSVs from the raw files
+R/geometry_defs.R                  transect lengths, sampled start and belt widths (shared)
 R/build_geometry.R                 Stage 0: marker blocks, block elevation, stem and well placement
+R/build_block_hydro.R              daily flooding per block (after R/build_hydro_csv.R)
 tools/digitize_transect_profiles.py  transect elevation profiles and marker tables from the USGS report PDF
 data/                              input CSVs (not committed; see data contract)
 cff_outputs/                       generated tables, figures, results .rds
@@ -65,7 +67,7 @@ CFF_QUICK=TRUE CFF_SCENARIO=succession CFF_OUT=cff_outputs/succession Rscript R/
 Rscript R/cff_tolerance_filter_workflow.R
 ```
 
-- **Real data:** `CFF_SIMULATE=FALSE Rscript R/cff_tolerance_filter_workflow.R` (or set `SIMULATE` in section 0), with the CSVs in `data/`. Build them first: `R/build_trees_csv.R`, `R/fetch_gage_data.R`, `R/build_wells_csv.R`, `R/build_hydro_csv.R`.
+- **Real data:** `CFF_SIMULATE=FALSE Rscript R/cff_tolerance_filter_workflow.R` (or set `SIMULATE` in section 0), with the CSVs in `data/`. Build them first: `R/build_trees_csv.R`, `R/fetch_gage_data.R`, `R/build_wells_csv.R`, `R/build_geometry.R`, `R/build_hydro_csv.R`, `R/build_block_hydro.R`.
 - **Required packages:** dplyr, tidyr, ggplot2, glmmTMB, emmeans, mclust (plus readxl for `R/build_trees_csv.R`; DHARMa optional).
 - **Tested environment:** R 4.3.3, dplyr 1.1.4, glmmTMB 1.1.8, emmeans 1.10.0.
 - **Written out in base R, no package needed:** beta-diversity partitioning, Mann–Kendall/Sen trend tests, trait null models, and the maximum-entropy (CATS) model. This keeps every step visible. Don't swap in betapart, modifiedmk, or FD without checking that the results match.
@@ -96,13 +98,15 @@ Rscript R/cff_tolerance_filter_workflow.R
 | `shade`, `flood`, `salinity` | ordinal tolerance scores (integers within 1–4; currently 1–3 for shade and flood) |
 | `shade_min`, `shade_max`, `flood_min`, `flood_max`, `salinity_min`, `salinity_max` | plausible score range where sources disagree |
 
-**`hydro_daily.csv`** — `date`, `transect`, `wl_cm` (cm; 0 = ground surface, negative = below ground; profile-mean depth, or at Upper the well mean), `wl_se` (prediction SE), `frac_flooded`, `wse_m` (mean water-surface elevation, m NGVD29), `wl_observed_cm` (observed equivalent on well days), `driver_reconstructed` (river stage gap-filled that day), `wl_basis` (`profile`, `river` or `wells`). Built by `Rscript R/build_hydro_csv.R` from `data/Water.csv` (columns 1–7 only: Lower wells HL1/HL2, Upper wells MS1/MS2, and their means), `data/gage_daily.csv` and `data/transect_elevation.csv`. Reads well positions from `data/well_positions.csv` (`R/build_geometry.R`). Also writes `data/hydro_wse_daily.csv` (`well1`, `d1_m`, `wse1_m`, `well2`, `d2_m`, `wse2_m`: water-surface elevation at each well, for depth at any position) and `data/hydro_model_summary.csv`, whose `lag1_resid_ar` the workflow reads as `hindcast_ar1` per transect.
+**`hydro_daily.csv`** — `date`, `transect`, `wl_cm` (cm; 0 = ground surface, negative = below ground; profile-mean depth, or at Upper the well mean), `wl_se` (prediction SE), `frac_flooded`, `wse_m` (mean water-surface elevation, m NGVD29), `wl_observed_cm` (observed equivalent on well days), `driver_reconstructed` (river stage gap-filled that day), `wl_basis` (`profile`, `river` or `wells`), `driver_extrapolated` (driver outside the range the well curves were calibrated on: Upper 10.1% of days, mostly 1999–2002, 2007, 2011–12 low flow and the largest floods; Lower 0.1%; Middle FALSE). Built by `Rscript R/build_hydro_csv.R` from `data/Water.csv` (columns 1–7 only: Lower wells HL1/HL2, Upper wells MS1/MS2, and their means), `data/gage_daily.csv` and `data/transect_elevation.csv`. Reads well positions from `data/well_positions.csv` (`R/build_geometry.R`). Also writes `data/hydro_wse_daily.csv` (`well1`, `d1_m`, `wse1_m`, `well2`, `d2_m`, `wse2_m`: water-surface elevation at each well, for depth at any position) and `data/hydro_model_summary.csv`, whose `lag1_resid_ar` the workflow reads as `hindcast_ar1` per transect.
 
 **`transect_elevation.csv`** — `transect`, `dist_m` (from the start of the transect as in the report: upland end at Upper and Middle, riverbank at Lower), `z_ngvd29_m`. Built by `python3 tools/digitize_transect_profiles.py data/Lewis_transects.pdf data/transect_elevation.csv`; the vertices are read from the PDF's vector paths, and the marker positions match the report's tables within 0.3 m.
 
 **`transect_markers.csv`** — `transect`, `marker`, `dist_m`, `lat_nad27`, `lon_nad27`, from the report's Tables 5, 8, 12 (third argument of the digitize tool). The tree workbook's marker rows match these distances exactly, so `trees.csv` positions share the report's origin.
 
 **`well_locations.csv`** — `transect`, `well` (HL1, HL2, MS1, MS2), `water_col` (column in `Water.csv`), `lat`, `lon` (decimal degrees), `coord_datum` (`WGS84`, `NAD83` or `NAD27`), `dist_m` (optional: entered directly, or as a check on the GPS), `notes`. The wells have no surveyed elevation. Entered by hand; `R/build_geometry.R` writes an empty template.
+
+**`block_hydro_daily.csv`**, **`block_hydro_annual.csv`**, **`block_hydro_summary.csv`**, **`block_hydro_calibration.csv`** — written by `Rscript R/build_block_hydro.R` from `hydro_wse_daily.csv`, the profile and `transect_blocks.csv`. Daily per block: `depth_cm` (belt-width-weighted mean depth on a 0.25 m grid; ground across the belt taken as the line elevation), `frac_flooded` (belt-area share with depth > 0), `p_flooded` (same allowing for WSE uncertainty, mean of pnorm(depth/se) with se = `wl_se`), `depth_low_cm` (lowest point), `wse_se_cm`, `driver_reconstructed`, `driver_extrapolated`. Annual and period summaries (`all` 1990–2018; `between_surveys` 1996–t2, Middle truncated at 2018): mean/SD depth, `hydroperiod` (days with block-mean depth > 0), `hydroperiod_gs` (growing season, `CFF_GS_MONTHS`, default 3–11), `area_flooded`, `p_area_flooded`, `any_flooded` (lowest point wet), `max_run_days`, counts of reconstructed and extrapolated days. The calibration file compares each block on well-observed days using observed vs hindcast WSE. Summing blocks reproduces `frac_flooded` in `hydro_daily.csv` within 0.01 at Lower and Middle (Upper differs because its belt narrows to 5 m). **Upper caveat:** observed drawdowns below ground came in May at ordinary stage and the stage curve cannot produce them; on calibration days the low blocks MS_B03–B11 were flooded 91–97% of days observed vs 95–100% hindcast (same mean depth), but observed minimum depths of −30 to −53 cm vs ~0 hindcast. Their 1990–2018 hydroperiods (MS_B09–B11 ≈ 100%) are upper bounds, especially in the drought years outside the calibrated range.
 
 **`transect_markers_gps.csv`** — written by `R/build_geometry.R`: each marker's NAD27 coordinates (report), NAD83 coordinates (NADCON5 grid, 0.15 m; the shift here is ~30 m, about one block), UTM 17N easting/northing and profile elevation. The grid is cached in `data/proj/`, downloaded from `cdn.proj.org` (allowed in the SuwanneeEcology environment); the script stops if the transform would not use it. Marker coordinates agree with the tabulated distances within 3.4 m per interval (0.1″ rounding).
 
@@ -173,7 +177,7 @@ The script runs integrity checks with `stopifnot` right after loading. Keep thos
 
 ## TODO (next steps)
 
-0. Branch `geometry-workflow`: rebuild the workflow on marker blocks (replacing 30 m segments), with block elevation and well positions from Stage 0, split into stage files with a driver. All four wells placed; next: block-level flooding and the block-based workflow.
+0. Branch `geometry-workflow`: rebuild the workflow on marker blocks (replacing 30 m segments), with block elevation and well positions from Stage 0, split into stage files with a driver. All four wells placed; block-level flooding built (`R/build_block_hydro.R`); next: the block-based workflow. Upper hindcast cannot produce dry-season drawdowns (stage-only curve, 2016–18 calibration): decide whether to add a rainfall/ET or seasonal term (a seasonal harmonic alone cut month-out CV error only from 12.5 to 11.4 cm at MS2), and how to bound the curve outside its calibrated stage range (it turns up below S ≈ 52 cm and overshoots Wilcox at the largest floods).
 
 1. Recruit positions (`data/recruit_positions.csv`).
 2. The Gopher River gage datum (estimated). A sub-daily (high-tide) flooding metric for Lower from 15-min stage.
