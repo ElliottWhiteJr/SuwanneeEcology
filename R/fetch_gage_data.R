@@ -2,7 +2,8 @@
 ##  FETCH data/gage_daily.csv FROM USGS AND NOAA (public records)
 ## -----------------------------------------------------------------------------
 ##  Run from the project root:  Rscript R/fetch_gage_data.R
-##  Needs network access to waterservices.usgs.gov and
+##  Needs network access to waterservices.usgs.gov, nwis.waterservices.usgs.gov
+##  (historical instantaneous values) and
 ##  api.tidesandcurrents.noaa.gov. Raw downloads are cached in data/raw_gage/.
 ##
 ##  Output columns (one row per day, 1990-01-01 to 2018-12-31):
@@ -13,6 +14,11 @@
 ##                 mean of the top and bottom sensors where both report;
 ##                 NA outside the 1999-06-24 to 2015-09-29 record
 ##    sal_gr_n     number of sensors in sal_gr_ppt (0, 1, 2)
+##    stage_gr_cm  Gopher River daily mean gage height (00065), ft x 30.48 (gage
+##                 datum), from 15-min instantaneous values (no daily-value series
+##                 before 2026); NA before 2007-10-01 and on days with < 80 of 96
+##                 readings
+##    stage_gr_n   instantaneous readings behind stage_gr_cm
 ##    sc_gr_uScm   Gopher River daily mean specific conductance (00095, uS/cm at
 ##                 25 C), mean of top and bottom; this record continues past
 ##                 2015 and overlaps the transect wells
@@ -64,6 +70,23 @@ sal <- sensor_mean(usgs_dv("02323592", "00480"))
 sc  <- sensor_mean(usgs_dv("02323592", "00095"))
 stopifnot(ncol(q) == 2)
 
+## ---- Gopher River instantaneous gage height, one request per year -------------
+usgs_iv_year <- function(site, parm, y) {
+  url <- sprintf(paste0("https://nwis.waterservices.usgs.gov/nwis/iv/?format=rdb&sites=%s",
+                        "&parameterCd=%s&startDT=%d-01-01&endDT=%d-12-31&siteStatus=all"), site, parm, y, y)
+  lines <- readLines(fetch(url, sprintf("usgs_iv_%s_%s_%d.rdb", site, parm, y)), warn = FALSE)
+  lines <- lines[!startsWith(lines, "#")]
+  if (length(lines) < 3) return(NULL)
+  d <- read.delim(text = paste(lines[-2], collapse = "\n"), colClasses = "character")
+  v <- grep(paste0("_", parm, "$"), names(d), value = TRUE)[1]
+  data.frame(date = as.Date(substr(d$datetime, 1, 10)), x = suppressWarnings(as.numeric(d[[v]])))
+}
+gr_iv <- do.call(rbind, lapply(2007:as.integer(format(end, "%Y")), function(y) usgs_iv_year("02323592", "00065", y)))
+gr_iv <- gr_iv[!is.na(gr_iv$x), ]
+gr_st <- aggregate(x ~ date, gr_iv, function(z) c(mean = mean(z), n = length(z)))
+gr_st <- data.frame(date = gr_st$date, cm = 30.48 * gr_st$x[, "mean"], n = gr_st$x[, "n"])
+gr_st$cm[gr_st$n < 80] <- NA
+
 ## ---- NOAA hourly heights, one request per year -------------------------------
 noaa_year <- function(y) {
   url <- sprintf(paste0("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=hourly_height",
@@ -84,6 +107,8 @@ g$Q_cms      <- q[[2]][match(g$date, q$date)] * 0.0283168
 g$stage_wr_cm <- st[[2]][match(g$date, st$date)] * 30.48
 g$sal_gr_ppt <- sal$value[match(g$date, sal$date)]
 g$sal_gr_n   <- ifelse(is.na(g$sal_gr_ppt), 0L, sal$n[match(g$date, sal$date)])
+g$stage_gr_cm <- gr_st$cm[match(g$date, gr_st$date)]
+g$stage_gr_n  <- gr_st$n[match(g$date, gr_st$date)]
 g$sc_gr_uScm <- sc$value[match(g$date, sc$date)]
 g$sl_cm      <- sl$sl_cm[match(g$date, sl$date)]
 g$sl_n_hours <- sl$sl_n_hours[match(g$date, sl$date)]
@@ -92,5 +117,5 @@ write.csv(g, file.path("data", "gage_daily.csv"), row.names = FALSE)
 cat("Wrote data/gage_daily.csv:", nrow(g), "days\n")
 cov <- function(x) sprintf("%d days (%.0f%%), %s to %s", sum(!is.na(x)), 100 * mean(!is.na(x)),
                            format(min(g$date[!is.na(x)])), format(max(g$date[!is.na(x)])))
-for (v in c("Q_cms", "stage_wr_cm", "sal_gr_ppt", "sc_gr_uScm", "sl_cm")) cat(sprintf("  %-11s %s\n", v, cov(g[[v]])))
+for (v in c("Q_cms", "stage_wr_cm", "stage_gr_cm", "sal_gr_ppt", "sc_gr_uScm", "sl_cm")) cat(sprintf("  %-11s %s\n", v, cov(g[[v]])))
 print(summary(g[, c("Q_cms", "sal_gr_ppt", "sc_gr_uScm", "sl_cm")]))
