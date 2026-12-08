@@ -224,7 +224,7 @@ grad_stats <- function(M, rkm, Tr) {
   }))
   apply(x, 2, function(v) suppressWarnings(cor(rkm, v, method = "spearman")))
 }
-Tr_l <- traitmat(pool_l, codings[["darst_floor"]])
+Tr_l <- traitmat(pool_l, codings[["darst_floor"]]); rownames(Tr_l) <- pool_l
 g0 <- grad_stats(M_l, meta_l$rkm, Tr_l)
 ba_l <- colSums(M_l) / sum(M_l)
 grad_jack <- do.call(rbind, c(list(data.frame(dropped = "(none)", ba_share = NA, salinity = NA, t(g0))),
