@@ -15,7 +15,17 @@
 ##                     R/build_hydro_csv.R
 ##    TK         19.8  river daily HIGH at Turkey Island (Fowlers Bluff /
 ##                     Gopher River interpolation, R/build_hydro_csv.R)
-##    LK          5.1  river daily HIGH at Lock (Gopher River high - 5 cm)
+##    LK          5.1  river daily HIGH at Lock: the Gopher River daily high
+##                     (datum + SLR as in R/build_hydro_csv.R) with no offset
+##                     (CFF_FULL_LK_OFFSET_CM, default 0). The Lower high-tide
+##                     offset (-11 cm, 15-min wells) describes the floodplain at
+##                     the wells, not the channel, and is removed here. Checked
+##                     against Light et al. (2002) records below TK: App. III
+##                     visit-day daily highs at LK RMS 3.0 cm (-11 cm: 11.9),
+##                     river readings at LK (lower bounds on the daily high)
+##                     exceeded by at most 4 cm (-11 cm: 15), App. I median
+##                     daily high at SN/SH, Gopher River and Upper West Pass
+##                     gages RMS 3.3 cm (-11 cm: 6.2; -5 cm: 2.4).
 ##  Above Wilcox the daily mean is used (the reach is not tidal; Light et al.
 ##  put the tidal limit near rkm 50); below it the daily high, since tidal
 ##  inundation is what Light recorded as "inundated" in the tidal reach. Days
@@ -76,7 +86,14 @@ S <- ifelse(is.na(g$stage_wr_cm), predict(rating, log(g$Q_cms))$y, g$stage_wr_cm
 anch$Wilcox <- (S - 0.53 * 30.48) / 100
 hw <- read.csv(file.path("data", "hydro_wse_daily.csv")); hw$date <- as.Date(hw$date)
 anch$TK <- hw$river_hi_m[hw$transect == "Middle"][match(days, hw$date[hw$transect == "Middle"])]
-anch$LK <- hw$river_hi_m[hw$transect == "Lower"][match(days, hw$date[hw$transect == "Lower"])]
+## LK channel anchor: undo the floodplain offset that build_hydro_csv.R applied to river_hi_m
+ms <- read.csv(file.path("data", "hydro_model_summary.csv"))
+lk_fp_off <- ms$lk_hi_offset_cm[ms$transect == "Lower"]
+if (length(lk_fp_off) != 1 || is.na(lk_fp_off)) stop("no Lower lk_hi_offset_cm in hydro_model_summary.csv; rerun R/build_hydro_csv.R")
+lk_ch_off <- as.numeric(Sys.getenv("CFF_FULL_LK_OFFSET_CM", "0"))
+anch$LK <- hw$river_hi_m[hw$transect == "Lower"][match(days, hw$date[hw$transect == "Lower"])] +
+  (lk_ch_off - lk_fp_off) / 100
+cat(sprintf("LK anchor: Gopher River daily high %+.1f cm (floodplain offset %+.1f cm removed)\n", lk_ch_off, lk_fp_off))
 rk <- c(Branford = 122.5, Bell = 90.9, Wilcox = 53.8, TK = 19.8, LK = 5.1)
 cat("Anchor coverage 1990-2018 (share of days):\n"); print(round(colMeans(!is.na(anch[, names(rk)])), 3))
 
