@@ -49,16 +49,20 @@ ggsave(file.path(out_dir, "fig_stage6f_iv_ratio.png"), p4, width = 6, height = 4
 
 ## Stage 7f: distribution of species effects
 if (!is.null(results$species_effects)) {
-  se7 <- results$species_effects
+  se7_all <- results$species_effects
+  ## species whose own effect is not estimable (all stems died or survived: SE explodes) are left out
+  se7 <- se7_all[!is.na(se7_all$own_SE) & se7_all$own_SE < 5, ]
+  sub7 <- if (nrow(se7) < nrow(se7_all)) paste("Not estimable (all stems died or survived), not shown:",
+            paste(setdiff(se7_all$species, se7$species), collapse = ", ")) else NULL
   se7$label <- ifelse(rank(-abs(se7$own_effect / se7$own_SE)) <= 6 | rank(-abs(se7$d_sal_c_contrast)) <= 3, se7$species, "")
   p5 <- ggplot(se7, aes(ba_share, own_effect)) +
     geom_hline(yintercept = 0, colour = "grey50") +
     geom_pointrange(aes(ymin = own_effect - 1.96 * own_SE, ymax = own_effect + 1.96 * own_SE,
                         colour = factor(salinity)), size = .3) +
     geom_text(aes(label = label), size = 2.8, nudge_x = .006, hjust = 0) +
-    scale_x_continuous(labels = scales::percent) +
+    scale_x_continuous(labels = scales::percent, expand = expansion(mult = c(0.03, 0.12))) +
     labs(x = "Share of pool t1 basal area", y = "Log-hazard departure from tolerance prediction",
-         colour = "Salinity\nscore", title = "Stage 7f: each species' own mortality departure (95% CI)")
+         colour = "Salinity\nscore", title = "Stage 7f: each species' own mortality departure (95% CI)", subtitle = sub7)
   ggsave(file.path(out_dir, "fig_stage7f_species_effects.png"), p5, width = 7, height = 4.5, dpi = 200)
   p6 <- se7 |> select(species, ba_share, d_sal_c_contrast, d_shade_c_contrast, d_flood_c_contrast) |>
     pivot_longer(starts_with("d_"), names_to = "contrast", values_to = "change") |>
@@ -67,6 +71,6 @@ if (!is.null(results$species_effects)) {
     ggplot(aes(change, species)) + geom_vline(xintercept = 0, colour = "grey50") +
     geom_col(width = .7) + facet_wrap(~ contrast) +
     labs(x = "Change in coast-minus-upstream mortality contrast with the species' survival free by transect",
-         y = NULL, title = "Stage 7f: how much each species carries the tolerance contrasts")
+         y = NULL, title = "Stage 7f: how much each species carries the tolerance contrasts", subtitle = sub7)
   ggsave(file.path(out_dir, "fig_stage7f_contrast_leverage.png"), p6, width = 8, height = 6, dpi = 200)
 }

@@ -107,6 +107,7 @@ print(jack, digits = 3, row.names = FALSE)
 ##     p-values are also given after Benjamini-Hochberg adjustment across
 ##     species: with ~25 species, one or two p < 0.05 are expected by chance.
 n_sp_effect_min <- 10
+rng_before_7f <- .Random.seed   # 7f draws permutations; restore so 7d is unchanged by it
 sp_eff <- names(which(table(dm$species) >= n_sp_effect_min))
 sp_eff <- sp_eff[order(-ba_pool[sp_eff])]
 ba_blk <- cl_main |> filter(survey == "t1", !is.na(segment_id)) |>
@@ -180,6 +181,7 @@ print(transform(sp_effects[, c("species", "salinity", "ba_share", "mortality", "
 cat("[Stage 7f] BH-adjusted p < 0.05: own", sum(sp_effects$own_p_bh < 0.05, na.rm = TRUE),
     "| neighbourhood", sum(sp_effects$nb_p_bh < 0.05, na.rm = TRUE),
     "| share change", sum(sp_effects$share_p_bh < 0.05, na.rm = TRUE), "of", nrow(sp_effects), "species\n")
+assign(".Random.seed", rng_before_7f, envir = globalenv())
 
 ## 7d. Segment length: re-run the composition-based tests at 20 and 50 m.
 sens_seg <- do.call(rbind, lapply(if (UNIT == "block") c(20, 30, 50) else c(20, 50), function(L) {
