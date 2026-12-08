@@ -29,14 +29,20 @@
 ##  Stoffella et al. 2010, Gilman and Watson 1994, Gilman et al. 2018, Wilhite
 ##  (1990 in the Methods; n.d. in Supp. Table 2). Salinity: USDA PLANTS (2013 in
 ##  the Methods; 2018 in Supp. Table 3) is the only source named for salinity,
-##  so salinity ranges stay min = max unless other salinity ratings are added
-##  (e.g. the soil-salt tolerance in the Gilman fact sheets).
+##  so salinity ranges stay min = max (the EDIS fact sheets rate only aerosol,
+##  i.e. salt-spray, tolerance). The open sources are coded by
+##  tools/code_trait_sources.py; Theriot and Stoffella are entered by hand.
+##  Rows from sources not listed for an axis below (e.g. USDA_PLANTS_extra
+##  shade/anaerobic, Gilman_aerosol_extra) are kept in trait_sources.csv and
+##  summarised, but do not enter the ranges.
+##  A rating "A to B" (e.g. McKnight's "intermediate to intolerant") counts as
+##  the range of the two classes.
 ## =============================================================================
 
 sources <- list(
   shade    = c("McKnight1981", "Theriot1993", "Jones2006", "Stoffella2010", "GilmanWatson1994", "Gilman2018", "Wilhite"),
   flood    = c("McKnight1981", "Theriot1993", "Jones2006", "Stoffella2010", "GilmanWatson1994", "Gilman2018", "Wilhite"),
-  salinity = c("USDA_PLANTS", "GilmanWatson1994", "Gilman2018"))
+  salinity = c("USDA_PLANTS"))
 
 ## Wording -> score. Classes follow the manuscript: shade and flood 1 intolerant,
 ## 2 intermediate, 3 tolerant; salinity 1 none, 2 low, 3 medium, 4 high.
@@ -46,9 +52,12 @@ sources <- list(
 vocab <- list(
   shade = c("intolerant" = 1, "very intolerant" = 1, "shade intolerant" = 1, "full sun" = 1,
             "intermediate" = 2, "moderately tolerant" = 2, "moderate" = 2, "partial shade" = 2,
+            "full sun to partial shade" = 2, "full sun, partial sun or partial shade" = 2,
+            "full sun, partial sun, or partial shade" = 2,
             "tolerant" = 3, "very tolerant" = 3, "shade tolerant" = 3, "shade" = 3),
   flood = c("intolerant" = 1, "weakly tolerant" = 1, "not tolerant" = 1,
             "intermediate" = 2, "moderately tolerant" = 2, "somewhat tolerant" = 2, "moderate" = 2,
+            "fairly tolerant" = 2,
             "tolerant" = 3, "highly tolerant" = 3, "most tolerant" = 3, "very tolerant" = 3),
   salinity = c("none" = 1, "poor" = 1, "low" = 2, "moderate" = 3, "medium" = 3, "good" = 4, "high" = 4))
 
@@ -64,17 +73,26 @@ if (!file.exists(sf)) {
 }
 s <- read.csv(sf, stringsAsFactors = FALSE, na.strings = c("", "NA"))
 stopifnot(all(s$trait %in% names(vocab)), all(s$species %in% tr$species))
+s$used <- mapply(function(a, src) src %in% sources[[a]], s$trait, s$source)
 
-## map wording to scores where score is blank
-key <- tolower(trimws(s$rating))
-mapped <- mapply(function(a, k) if (is.na(k)) NA else unname(vocab[[a]][k]), s$trait, key)
-unmapped <- !is.na(s$rating) & is.na(s$score) & is.na(mapped)
+## map wording to scores where score is blank; "A to B" gives lo = min, hi = max
+map1 <- function(a, k) if (is.na(k) || !nzchar(k)) NA else unname(vocab[[a]][k])
+lohi <- t(mapply(function(a, r) {
+  if (is.na(r)) return(c(NA, NA))
+  parts <- trimws(strsplit(tolower(trimws(r)), " to ", fixed = TRUE)[[1]])
+  if (length(parts) == 2 && grepl("ly$", parts[1]) && grepl("tolerant", parts[2]))
+    parts[1] <- paste(parts[1], "tolerant")            # "moderately to weakly tolerant"
+  v <- if (!is.na(m <- map1(a, tolower(trimws(r))))) m else sapply(parts, function(p) map1(a, p))
+  if (anyNA(v)) c(NA, NA) else range(v)
+}, s$trait, s$rating))
+s$lo <- ifelse(is.na(s$score), lohi[, 1], s$score)
+s$hi <- ifelse(is.na(s$score), lohi[, 2], s$score)
+unmapped <- !is.na(s$rating) & is.na(s$lo) & s$used
 if (any(unmapped)) {
   cat("\nRatings with no mapping (add to `vocab` or fill `score`):\n")
   print(unique(s[unmapped, c("trait", "source", "rating")]), row.names = FALSE)
 }
-s$score <- ifelse(is.na(s$score), mapped, s$score)
-rated <- s[!is.na(s$score), ]
+rated <- s[!is.na(s$lo) & s$used, ]
 
 rep <- do.call(rbind, lapply(names(vocab), function(a) {
   do.call(rbind, lapply(tr$species, function(sp) {
@@ -82,10 +100,12 @@ rep <- do.call(rbind, lapply(names(vocab), function(a) {
     cons <- tr[[a]][tr$species == sp]
     if (!nrow(r)) return(data.frame(species = sp, trait = a, consensus = cons, min = cons, max = cons,
                                     n_sources = 0, disagreeing = "", consensus_outside = FALSE))
+    dis <- r$lo != cons | r$hi != cons
     data.frame(species = sp, trait = a, consensus = cons,
-               min = min(c(r$score, cons)), max = max(c(r$score, cons)), n_sources = nrow(r),
-               disagreeing = paste(sprintf("%s=%g", r$source[r$score != cons], r$score[r$score != cons]), collapse = "; "),
-               consensus_outside = cons < min(r$score) || cons > max(r$score))
+               min = min(c(r$lo, cons)), max = max(c(r$hi, cons)), n_sources = nrow(r),
+               disagreeing = paste(ifelse(r$lo[dis] == r$hi[dis], sprintf("%s=%g", r$source[dis], r$lo[dis]),
+                                          sprintf("%s=%g-%g", r$source[dis], r$lo[dis], r$hi[dis])), collapse = "; "),
+               consensus_outside = cons < min(r$lo) || cons > max(r$hi))
   }))
 }))
 write.csv(rep, file.path("data", "trait_ranges_report.csv"), row.names = FALSE)
@@ -105,5 +125,11 @@ print(do.call(rbind, lapply(split(rep, rep$trait), function(x) data.frame(
 if (any(rep$consensus_outside)) {
   cat("\nConsensus class lies outside every source's rating (check coding):\n")
   print(rep[rep$consensus_outside, c("species", "trait", "consensus", "min", "max", "disagreeing")], row.names = FALSE)
+}
+ex <- s[!s$used & !is.na(s$lo), ]
+if (nrow(ex)) {
+  cat("\nSupplementary sources (not used in ranges): agreement with consensus\n")
+  ex$cons <- mapply(function(sp, a) tr[[a]][tr$species == sp], ex$species, ex$trait)
+  print(aggregate(cbind(n = 1, agree = ex$lo <= ex$cons & ex$cons <= ex$hi) ~ source + trait, ex, sum), row.names = FALSE)
 }
 cat("Wrote data/traits.csv (ranges) and data/trait_ranges_report.csv\n")
