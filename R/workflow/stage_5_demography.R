@@ -83,13 +83,17 @@ cat("\n[Stage 5a] Mortality: log annual-hazard slope per tolerance unit, by tran
 print(mort_slopes, digits = 3, row.names = FALSE)
 ## Residual checks (simulation-based, DHARMa) when the package is installed:
 ## uniformity, dispersion, and spatial autocorrelation of segment residuals.
+## DHARMa draws random numbers: restore the state afterwards so later stages do not depend on whether it is installed
 if (requireNamespace("DHARMa", quietly = TRUE)) {
+  rng_before_dharma <- .Random.seed
   res_m <- DHARMa::simulateResiduals(m_mort, n = if (QUICK) 100 else 500)
   png(file.path(out_dir, "diag_mortality_dharma.png"), width = 1400, height = 700, res = 150)
   plot(res_m); dev.off()
   results$diag_mort <- c(uniformity_p = DHARMa::testUniformity(res_m, plot = FALSE)$p.value,
                          dispersion_p = DHARMa::testDispersion(res_m, plot = FALSE)$p.value)
-  cat("[Stage 5a] DHARMa residual tests (p):\n"); print(round(results$diag_mort, 3))
+  cat("[Stage 5a] DHARMa residual tests (nominal p; see R/dharma_diagnostics.R for calibrated tests):\n")
+  print(round(results$diag_mort, 3))
+  assign(".Random.seed", rng_before_dharma, envir = globalenv())
 } else cat("[Stage 5a] DHARMa not installed; residual diagnostics skipped.\n")
 
 ## 5b. Growth of survivors: annualised relative growth rate.
