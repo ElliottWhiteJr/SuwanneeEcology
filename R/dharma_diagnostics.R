@@ -170,7 +170,8 @@ for (nm in names(M)) { m <- M[[nm]]$fit; fam <- family(m)$family; fr <- M[[nm]]$
   alt <- list()
   if (fam == "binomial" && !is.na(sv)) {
     alt[["quadratic size"]] <- list(f = update(f, as.formula(paste0(". ~ . + I(", sv, "^2)"))), fam = family(m), disp = ~1)
-    if ("transect" %in% names(fr)) alt[["size x transect"]] <- list(f = update(f, as.formula(paste0(". ~ . + ", sv, ":transect"))), fam = family(m), disp = ~1)
+    if ("transect" %in% names(fr) && !any(grepl(paste0(sv, ":transect|transect:", sv), attr(terms(f), "term.labels"))))
+      alt[["size x transect"]] <- list(f = update(f, as.formula(paste0(". ~ . + ", sv, ":transect"))), fam = family(m), disp = ~1)
     if (any(grepl("1 \\| species", deparse1(f)))) alt[["size slope by species"]] <- list(f = update(f, as.formula(paste0(". ~ . - (1 | species) + (1 + ", sv, " | species)"))), fam = family(m), disp = ~1) }
   if (fam == "poisson") alt[["negative binomial"]] <- list(f = f, fam = nbinom2(), disp = ~1)
   if (fam == "nbinom2") alt[["Poisson"]] <- list(f = f, fam = poisson(), disp = ~1)

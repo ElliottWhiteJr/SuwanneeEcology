@@ -105,9 +105,10 @@ tt$dead <- as.integer(tt$status == "dead"); tt$lT <- log(Tint[tt$transect]); tt$
 tt <- merge(tt, rq[, c("code", "fia_sd", "f_local")], by.x = "species", by.y = "code")
 tt$edge <- tt$fia_sd <= 50; tt$lf <- log(tt$f_local + 0.005)
 fit <- function(f) glmmTMB(f, family = binomial("cloglog"), data = tt)
-m0 <- fit(dead ~ transect + ld + offset(lT) + (1 | species) + (1 | block))
-m1 <- fit(dead ~ transect + ld + edge + offset(lT) + (1 | species) + (1 | block))
-m2 <- fit(dead ~ transect + ld + lf + offset(lT) + (1 | species) + (1 | block))
+## size slope per transect (DHARMa: size x transect LRT p 0.01 in these models)
+m0 <- fit(dead ~ transect * ld + offset(lT) + (1 | species) + (1 | block))
+m1 <- fit(dead ~ transect * ld + edge + offset(lT) + (1 | species) + (1 | block))
+m2 <- fit(dead ~ transect * ld + lf + offset(lT) + (1 | species) + (1 | block))
 lr <- function(a, b) pchisq(2 * (as.numeric(logLik(b)) - as.numeric(logLik(a))), 1, lower.tail = FALSE)
 em <- rbind(edge = c(fixef(m1)$cond["edgeTRUE"], sqrt(diag(vcov(m1)$cond))["edgeTRUE"], lr(m0, m1)),
             log_local_share = c(fixef(m2)$cond["lf"], sqrt(diag(vcov(m2)$cond))["lf"], lr(m0, m2)))
@@ -121,7 +122,7 @@ d9c <- ggplot(sm, aes(100 * f, dead / n)) + geom_linerange(aes(ymin = lo, ymax =
   scale_x_continuous(trans = scales::pseudo_log_trans(sigma = 1), breaks = c(0, 1, 2, 5, 10, 20, 50)) +
   scale_y_continuous(labels = scales::percent, limits = c(0, 1)) + scale_fill_manual(values = CL, guide = "none") +
   labs(x = "FIA plots within 50 km holding the species (%)", y = "Resurvey stems dead by t2", tag = "C", title = "Mortality vs regional frequency",
-       caption = sprintf("Mixed model (cloglog; size, transect; species and block random effects; %d stems, %d species):\nFIA at/beyond limit %+.2f ± %.2f (p = %.2f); log local FIA share %+.2f ± %.2f (p = %.2f).",
+       caption = sprintf("Mixed model (cloglog; size slope by transect; species and block random effects; %d stems, %d species):\nFIA at/beyond limit %+.2f ± %.2f (p = %.2f); log local FIA share %+.2f ± %.2f (p = %.2f).",
                          nrow(tt), length(unique(tt$species)), em[1, 1], em[1, 2], em[1, 3], em[2, 1], em[2, 2], em[2, 3])) + th
 g9 <- (d9a | d9b | d9c) + plot_layout(widths = c(1.1, 1, 1))
 save(g9, "fD9_fia_comparison.png", 15, 6.4)

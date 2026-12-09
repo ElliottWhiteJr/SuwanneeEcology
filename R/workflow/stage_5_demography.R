@@ -52,7 +52,9 @@ make_mort_data <- function(tr, traits_tab, pool) {
 ## log(interval) gives coefficients on the log annual-hazard scale, so
 ## transects with different survey intervals are comparable.
 ## Negative tolerance slope = tolerant species die less = that filter is acting.
-f_mort <- dead ~ (shade_c + flood_c + sal_c) * transect + log_dbh_c + crowd_s +
+## The size effect differs among transects (DHARMa: misfit within size fifths; size x transect
+## LRT p 0.004), so log DBH enters with its own slope per transect.
+f_mort <- dead ~ (shade_c + flood_c + sal_c) * transect + log_dbh_c * transect + crowd_s +
   offset(log(interval_yr)) + (1 | species) + (1 | segment_id)
 
 fit_mort <- function(d) glmmTMB(f_mort, family = binomial(link = "cloglog"), data = d)
@@ -119,7 +121,7 @@ print(grow_slopes, digits = 3, row.names = FALSE)
 if (UNIT == "block") {
   hp_mean <- mean(dm$block_hp_gs, na.rm = TRUE)
   dm$hp_c <- dm$block_hp_gs - hp_mean
-  f_mort_hp <- dead ~ transect + (shade_c + sal_c) * transect + flood_c * hp_c + log_dbh_c + crowd_s +
+  f_mort_hp <- dead ~ transect + (shade_c + sal_c) * transect + flood_c * hp_c + log_dbh_c * transect + crowd_s +
     offset(log(interval_yr)) + (1 | species) + (1 | segment_id)
   m_mort_hp <- glmmTMB(f_mort_hp, family = binomial(link = "cloglog"), data = dm[!is.na(dm$hp_c), ])
   dg$hp_c <- dg$block_hp_gs - hp_mean

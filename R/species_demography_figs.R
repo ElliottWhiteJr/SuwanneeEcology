@@ -241,7 +241,7 @@ d7b <- ggplot(rt, aes(mort_int, grp)) + geom_errorbarh(aes(xmin = lo, xmax = hi)
   geom_text(aes(label = sprintf("%d spp, %d stems", species, stems)), nudge_y = 0.3, family = FONT, size = 2.7) +
   scale_x_continuous(labels = scales::percent, limits = c(0, 1)) +
   labs(x = "Stems dead by the resurvey (pooled; 95% interval)", y = NULL, tag = "B", title = "Mortality by rarity and range position",
-       caption = sprintf("Mixed model on all 1996 stems (cloglog; size, transect;\nspecies and block random effects): at/beyond limit %+.2f ± %.2f (p = %.2f);\nper 100 km from the limit %+.2f ± %.2f (p = %.2f).",
+       caption = sprintf("Mixed model on all 1996 stems (cloglog; size slope by transect;\nspecies and block random effects): at/beyond limit %+.2f ± %.2f (p = %.2f);\nper 100 km from the limit %+.2f ± %.2f (p = %.2f).",
                            em[1, 1], em[1, 2], em[1, 5], em[2, 1], em[2, 2], em[2, 5])) + th +
   theme(plot.caption = element_text(size = 8.5, hjust = 0, colour = "grey15"))
 g7 <- (d7a | d7b) + plot_layout(widths = c(1.35, 1))

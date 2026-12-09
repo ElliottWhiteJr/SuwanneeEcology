@@ -203,9 +203,10 @@ te <- tr[tr$status != "recruit", ]; te$dead <- as.integer(te$status == "dead"); 
 te$transect <- factor(te$transect, lev); te <- merge(te, rp[, c("code", "edge4", "edge_any", "dist_limit_km", "in_range")], by.x = "species", by.y = "code", all.x = TRUE)
 te <- te[!is.na(te$edge4), ]; te$ld <- scale(log(te$dbh1))[, 1]
 te$dlim <- ifelse(te$in_range == 0, -1, 1) * pmin(te$dist_limit_km, 300) / 100     # signed distance to limit (100 km; beyond = negative)
-e0 <- fitm(dead ~ transect + ld + offset(lT) + (1 | species) + (1 | block), te)
-e1 <- fitm(dead ~ transect + ld + edge_any + offset(lT) + (1 | species) + (1 | block), te)
-e2 <- fitm(dead ~ transect + ld + dlim + offset(lT) + (1 | species) + (1 | block), te)
+## size slope per transect (DHARMa: size x transect LRT p 0.003 in these models)
+e0 <- fitm(dead ~ transect * ld + offset(lT) + (1 | species) + (1 | block), te)
+e1 <- fitm(dead ~ transect * ld + edge_any + offset(lT) + (1 | species) + (1 | block), te)
+e2 <- fitm(dead ~ transect * ld + dlim + offset(lT) + (1 | species) + (1 | block), te)
 edge_mort <- rbind(edge_any = c(fixef(e1)$cond["edge_anyTRUE"], sqrt(diag(vcov(e1)$cond))["edge_anyTRUE"], lrt(e0, e1)),
                    dist_100km = c(fixef(e2)$cond["dlim"], sqrt(diag(vcov(e2)$cond))["dlim"], lrt(e0, e2)))
 colnames(edge_mort)[1:2] <- c("est", "se"); cat("mortality vs range position (", nrow(te), "stems,", length(unique(te$species)), "species)\n"); print(round(edge_mort, 3))
