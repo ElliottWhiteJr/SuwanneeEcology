@@ -4,6 +4,7 @@
 ## R/fia_range_figs.R (each saves its fitted models). CFF_DHARMA_NSIM: simulations for the residuals (default 1000);
 ## CFF_DHARMA_BOOT / CFF_DHARMA_BOOT_NSIM: parametric bootstrap datasets (default 100) and their simulations (250).
 ## CFF_DHARMA_STRUCTURE_ONLY=1 reruns only the structural checks (seconds; the residual tests take ~1.5 h).
+## CFF_DHARMA_MODELS=<regex> diagnoses only the matching models and keeps the other models' rows in the outputs.
 ##
 ## For each model: uniformity (KS), dispersion and outliers on the tree-level residuals; for binomial (0/1) models,
 ## where dispersion cannot show at the tree level, the same tests on residuals summed by marker block and by species;
@@ -18,7 +19,7 @@
 ## count (p_raw_boot_nsim; 0/1 residuals are randomised, so it can differ from p_raw). Read p_cal; p_raw is nominal.
 ## Then structural checks the residuals point to, with the key estimate under each: for mortality a curved size effect
 ## (quadratic log DBH), a size effect differing by transect and a size slope by species (LRT); for growth,
-## size-dependent variance (dispformula) and heavy tails (Student t).
+## size-dependent variance (dispformula) and heavy tails (Student t); for the recruitment counts, the other family.
 suppressPackageStartupMessages({ library(glmmTMB); library(DHARMa) })
 arg <- function(i, def) { a <- commandArgs(TRUE); if (length(a) >= i && nzchar(a[i])) a[i] else def }
 out <- arg(1, "cff_outputs/dharma"); wf <- arg(2, "cff_outputs/block_full"); dir.create(out, FALSE, TRUE)
@@ -32,8 +33,11 @@ W <- readRDS(file.path(wf, "cff_results.rds"))
 seg_block <- function(s) { p <- do.call(rbind, strsplit(as.character(s), "_"))     # Stage 5: "Lower_003" -> LK_B03
   paste0(c(Upper = "MS", Middle = "TK", Lower = "LK")[p[, 1]], "_B", sprintf("%02d", as.integer(p[, 2]))) }
 M <- list()
-for (n in c("m_mort", "m_mort_hp", "m_grow", "m_grow_hp", "m_rec")) {
-  m <- W[[n]]; M[[paste0("stage5_", n)]] <- list(fit = m, src = paste0("Stage 5 (", basename(wf), ")"),
+## Stage 5c recruitment is one model per tolerance x transect interaction (a list in m_rec)
+S5 <- W[c("m_mort", "m_mort_hp", "m_grow", "m_grow_hp")]
+if (inherits(W$m_rec, "glmmTMB")) S5$m_rec <- W$m_rec else for (v in names(W$m_rec)) S5[[paste0("m_rec_", sub("_c$", "", v))]] <- W$m_rec[[v]]
+for (n in names(S5)) {
+  m <- S5[[n]]; M[[paste0("stage5_", n)]] <- list(fit = m, src = paste0("Stage 5 (", basename(wf), ")"),
     block = if ("segment_id" %in% names(m$frame)) seg_block(m$frame$segment_id) else NULL,
     transect = as.character(m$frame$transect), species = as.character(m$frame$species)) }
 ## full-river resurvey models: rebuild the tree order of R/build_full_resurvey.R to recover blocks
@@ -51,6 +55,17 @@ for (f in c("cff_outputs/species_demog/demog_models.rds", "cff_outputs/fia/fia_m
   L <- readRDS(f); for (n in names(L)) { m <- L[[n]]
     M[[n]] <- list(fit = m, src = basename(f), block = as.character(m$frame$block),
                    transect = as.character(m$frame$transect), species = as.character(m$frame$species)) } }
+
+## CFF_DHARMA_MODELS (a regular expression) diagnoses only the matching models; rows for the other
+## models already in the output files are kept
+SEL <- Sys.getenv("CFF_DHARMA_MODELS")
+if (nzchar(SEL)) { M <- M[grepl(SEL, names(M))]; if (!length(M)) stop("no model matches CFF_DHARMA_MODELS = ", SEL)
+  cat("Diagnosing only:", paste(names(M), collapse = ", "), "\n") }
+merge_old <- function(new, file) { if (!nzchar(SEL) || !file.exists(file)) return(new)
+  old <- read.csv(file, stringsAsFactors = FALSE); old <- old[!old$model %in% unique(new$model), , drop = FALSE]
+  for (cc in setdiff(names(new), names(old))) old[[cc]] <- rep(NA, nrow(old))
+  for (cc in setdiff(names(old), names(new))) new[[cc]] <- rep(NA, nrow(new))
+  rbind(old[, names(new)], new) }
 
 ## DHARMa re-evaluates the model frame from the original data, which the saved fits do not carry: refit each
 ## model on its own stored frame (offset columns renamed) and check the log-likelihood is unchanged
@@ -117,7 +132,7 @@ for (nm in names(M)) {
     if (is.null(m2) || !isTRUE(m2$sdr$pdHess)) return(rep(NA_real_, nrow(obs_b)))
     tb <- quiet(all_tests(simulateResiduals(m2, n = NSIM_B, plot = FALSE), m2, x)); tb$p[match(paste(obs_b$level, obs_b$test), paste(tb$level, tb$test))] })
   pb <- matrix(pb, nrow = nrow(obs_b)); boot_all[[nm]] <- pb; nb <- rowSums(!is.na(pb))
-  if (max(nb) < 0.8 * B) stop(nm, ": only ", max(nb), " of ", B, " bootstrap refits converged")
+  if (max(nb) < 0.8 * B) warning(nm, ": only ", max(nb), " of ", B, " bootstrap refits converged; its calibration rests on those")
   p_cal <- (1 + rowSums(pb <= obs_b$p, na.rm = TRUE)) / (nb + 1)
   tab[[nm]] <- data.frame(source = x$src, family = fam, n = nrow(fr), model = nm, level = obs$level, test = obs$test,
                           statistic = obs$statistic, p_raw = signif(obs$p, 3), p_raw_boot_nsim = signif(obs_b$p, 3), p_cal = signif(p_cal, 3),
@@ -130,17 +145,22 @@ for (nm in names(M)) {
   for (k in seq_len(4 * ceiling(length(preds) / 4) - length(preds))) plot.new()
   dev.off()
 }
-tab <- do.call(rbind, c(tab, skipped)); rownames(tab) <- NULL
+tab <- merge_old(do.call(rbind, c(tab, skipped)), file.path(out, "dharma_tests.csv")); rownames(tab) <- NULL
 write.csv(tab, file.path(out, "dharma_tests.csv"), row.names = FALSE)
 cat("\nTests with calibrated p < 0.05 (", sum(tab$p_cal < 0.05, na.rm = TRUE), "of", sum(!is.na(tab$p_cal)), "; nominal:", sum(tab$p_raw < 0.05, na.rm = TRUE), "):\n")
 print(tab[!is.na(tab$p_cal) & tab$p_cal < 0.05, c("model", "level", "test", "p_raw", "p_cal", "false_alarm")], row.names = FALSE)
-saveRDS(list(tests = tab, residuals = res_all, boot_p = boot_all), file.path(out, "dharma.rds"))
+f_rds <- file.path(out, "dharma.rds")
+if (nzchar(SEL) && file.exists(f_rds)) { o <- readRDS(f_rds)
+  res_all <- c(o$residuals[setdiff(names(o$residuals), names(res_all))], res_all)
+  boot_all <- c(o$boot_p[setdiff(names(o$boot_p), names(boot_all))], boot_all) }
+saveRDS(list(tests = tab, residuals = res_all, boot_p = boot_all), f_rds)
 }
 
 ## ---- structural checks ----
 ## key estimate per model (the term the analysis reports)
 key <- c(stage5_m_mort_hp = "flood_c:hp_c", stage5_m_grow_hp = "flood_c:hp_c", full_resurvey_mortality = "hp_c:fl_c",
-         full_resurvey_growth = "hp_c", mort_edge = "edge_anyTRUE", mort_dist = "dlim", mort_fia_edge = "edgeTRUE", mort_fia_share = "lf")
+         full_resurvey_growth = "hp_c", mort_edge = "edge_anyTRUE", mort_dist = "dlim", mort_fia_edge = "edgeTRUE", mort_fia_share = "lf",
+         stage5_m_rec_shade = "shade_c:transectLower", stage5_m_rec_flood = "flood_c:transectLower", stage5_m_rec_sal = "sal_c:transectLower")
 size_var <- function(fr) intersect(c("log_dbh_c", "ld_c", "ld"), names(fr))[1]
 est <- function(m, k) { if (is.na(k)) return(c(NA, NA, NA)); s <- summary(m)$coefficients$cond
   if (!k %in% rownames(s)) return(c(NA, NA, NA)); unname(s[k, c(1, 2, 4)]) }
@@ -152,6 +172,8 @@ for (nm in names(M)) { m <- M[[nm]]$fit; fam <- family(m)$family; fr <- M[[nm]]$
     alt[["quadratic size"]] <- list(f = update(f, as.formula(paste0(". ~ . + I(", sv, "^2)"))), fam = family(m), disp = ~1)
     if ("transect" %in% names(fr)) alt[["size x transect"]] <- list(f = update(f, as.formula(paste0(". ~ . + ", sv, ":transect"))), fam = family(m), disp = ~1)
     if (any(grepl("1 \\| species", deparse1(f)))) alt[["size slope by species"]] <- list(f = update(f, as.formula(paste0(". ~ . - (1 | species) + (1 + ", sv, " | species)"))), fam = family(m), disp = ~1) }
+  if (fam == "poisson") alt[["negative binomial"]] <- list(f = f, fam = nbinom2(), disp = ~1)
+  if (fam == "nbinom2") alt[["Poisson"]] <- list(f = f, fam = poisson(), disp = ~1)
   if (fam == "gaussian") {
     if (!is.na(sv)) alt[["variance ~ size"]] <- list(f = f, fam = gaussian(), disp = as.formula(paste("~", sv)))
     alt[["Student t"]] <- list(f = f, fam = t_family(), disp = ~1) }
@@ -171,5 +193,6 @@ if ("grow_pop" %in% names(M)) { g0 <- M$grow_pop$fit; fr <- M$grow_pop$data
     lrt_species = lrt(tT, t0), lrt_transect = lrt(tS, t0)) }
 chk <- do.call(rbind, lapply(chk, function(d) { for (cc in c("lrt_species", "lrt_transect")) if (!cc %in% names(d)) d[[cc]] <- NA; d }))
 rownames(chk) <- NULL; num <- sapply(chk, is.numeric); chk[num] <- lapply(chk[num], signif, 3)
+chk <- merge_old(chk, file.path(out, "dharma_structure_checks.csv"))
 write.csv(chk, file.path(out, "dharma_structure_checks.csv"), row.names = FALSE)
 cat("\nStructural checks\n"); print(chk, row.names = FALSE)

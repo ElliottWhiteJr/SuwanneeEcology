@@ -172,16 +172,45 @@ keep_tr <- names(rec_by_tr)[rec_by_tr > 0]
 if (length(keep_tr) >= 2) {
   dr2 <- droplevels(dr[dr$transect %in% keep_tr, ])
   rec_by_transect_only <- all(dr2$segment_id == as.character(dr2$transect))
-  f_rec <- recruits ~ (shade_c + flood_c + sal_c) * transect + seed_src +
-    offset(log(seg_area_ha * interval_yr)) + (1 | species) + (1 | segment_id)
-  if (rec_by_transect_only) {
-    f_rec <- update(f_rec, . ~ . - (1 | segment_id))
+  # The full model (all three tolerances x transect) is not identifiable with
+  # ~60 recruits on ~23 species x transect rows: at Lower all recruits are in a
+  # few species, so the interactions separate and the Hessian is not positive
+  # definite. Fit one tolerance x transect interaction at a time, with all
+  # three main effects adjusted; negative binomial unless it reaches the
+  # Poisson limit, fails to converge, or Poisson fits better by AIC.
+  if (rec_by_transect_only)
     cat("[Stage 5c] Recruit positions unknown: species x transect counts, no segment effect.\n")
+  re_rec <- if (rec_by_transect_only) "(1 | species)" else "(1 | species) + (1 | segment_id)"
+  fit_rec <- function(v) {
+    f <- as.formula(paste("recruits ~ shade_c + flood_c + sal_c + transect +", v,
+                          ": transect + seed_src + offset(log(seg_area_ha * interval_yr)) +", re_rec))
+    fit1 <- function(fam) tryCatch(suppressWarnings(glmmTMB(f, family = fam, data = dr2)),
+                                   error = function(e) NULL)
+    ok <- function(m) !is.null(m) && isTRUE(m$sdr$pdHess) && is.finite(AIC(m))
+    m_nb <- fit1(nbinom2); m_po <- fit1(poisson)
+    nb_theta <- if (ok(m_nb)) sigma(m_nb) else NA
+    use_nb <- ok(m_nb) && nb_theta < 1e4 && (!ok(m_po) || AIC(m_nb) <= AIC(m_po))
+    m <- if (use_nb) m_nb else m_po
+    if (is.null(m)) return(NULL)
+    b <- fixef(m)$cond
+    list(model = m, family = if (use_nb) "nbinom2" else "poisson",
+         aic_nb = if (ok(m_nb)) AIC(m_nb) else NA, aic_pois = if (ok(m_po)) AIC(m_po) else NA,
+         nb_theta = nb_theta, max_abs_b = max(abs(b)), converged = ok(m))
   }
-  m_rec <- glmmTMB(f_rec, family = nbinom2, data = dr2)
-  rec_slopes <- filter_slopes(m_rec)
-  rec_slopes$converged <- isTRUE(m_rec$sdr$pdHess)
-  results$m_rec <- m_rec; results$rec_slopes <- rec_slopes
-  cat("[Stage 5c] Recruitment: log-rate slope per tolerance unit (transects with recruits only):\n")
+  rec_fits <- list(); rec_slopes <- NULL
+  for (v in c("shade_c", "flood_c", "sal_c")) {
+    r <- fit_rec(v)
+    if (is.null(r)) { cat("[Stage 5c]", v, "recruitment model failed to fit.\n"); next }
+    s <- filter_slopes(r$model, vars = v)
+    s$family <- r$family; s$converged <- r$converged; s$max_abs_b <- r$max_abs_b
+    s$aic_nb <- r$aic_nb; s$aic_pois <- r$aic_pois
+    if (r$max_abs_b > 10)
+      cat("[Stage 5c] Warning:", v, "model has |coefficient| > 10 (", round(r$max_abs_b, 1),
+          "): likely separation; treat its slopes as unreliable.\n")
+    rec_fits[[v]] <- r$model; rec_slopes <- rbind(rec_slopes, s)
+  }
+  results$m_rec <- rec_fits; results$rec_slopes <- rec_slopes
+  cat("[Stage 5c] Recruitment: log-rate slope per tolerance unit, one tolerance x transect",
+      "interaction per model (transects with recruits only):\n")
   print(rec_slopes, digits = 3, row.names = FALSE)
 } else cat("[Stage 5c] Fewer than two transects with recruits; recruitment reported descriptively only.\n")
