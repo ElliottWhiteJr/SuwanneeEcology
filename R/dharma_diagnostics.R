@@ -58,11 +58,11 @@ for (f in c("cff_outputs/species_demog/demog_models.rds", "cff_outputs/fia/fia_m
 
 ## CFF_DHARMA_MODELS (a regular expression) diagnoses only the matching models; rows for the other
 ## models already in the output files are kept
-SEL <- Sys.getenv("CFF_DHARMA_MODELS")
+SEL <- Sys.getenv("CFF_DHARMA_MODELS"); ALL_MODELS <- names(M)
 if (nzchar(SEL)) { M <- M[grepl(SEL, names(M))]; if (!length(M)) stop("no model matches CFF_DHARMA_MODELS = ", SEL)
   cat("Diagnosing only:", paste(names(M), collapse = ", "), "\n") }
 merge_old <- function(new, file) { if (!nzchar(SEL) || !file.exists(file)) return(new)
-  old <- read.csv(file, stringsAsFactors = FALSE); old <- old[!old$model %in% unique(new$model), , drop = FALSE]
+  old <- read.csv(file, stringsAsFactors = FALSE); old <- old[old$model %in% ALL_MODELS & !old$model %in% unique(new$model), , drop = FALSE]   # also drops models no longer fitted
   for (cc in setdiff(names(new), names(old))) old[[cc]] <- rep(NA, nrow(old))
   for (cc in setdiff(names(old), names(new))) new[[cc]] <- rep(NA, nrow(new))
   rbind(old[, names(new)], new) }
