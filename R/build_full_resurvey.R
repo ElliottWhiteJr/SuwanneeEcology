@@ -121,13 +121,15 @@ simulate_fates <- function(Mf, Gf, d, T, nsim, keep_site = TRUE) {
   sp_m <- re_draw(Mf, "species"); sp_g <- re_draw(Gf, "species")
   st_m <- re_draw(Mf, "site"); st_g <- re_draw(Gf, "site")
   site_lv <- if (keep_site) d$site else paste0("new_", d$site)
-  sig <- sigma(Gf); df_t <- unname(family_params(Gf))   # Student t residuals (scale sig, df_t)
+  ## residuals resampled from the fit's own (Student t fit, df ~2.5): fitted t draws produce rare extreme growth that
+  ## exp() turns into implausible trees and that dominate mean basal area; resampling keeps the observed tails only
+  res_g <- residuals(Gf)
   alive <- matrix(FALSE, nrow(d), nsim); dbh2 <- matrix(NA_real_, nrow(d), nsim)
   for (s in seq_len(nsim)) {
     eta <- as.vector(Xm %*% bm[s, ]) + sp_m(d$species) + st_m(site_lv)
     p_dead <- 1 - exp(-exp(eta) * T)
     al <- runif(nrow(d)) > p_dead
-    gr <- as.vector(Xg %*% bg[s, ]) + sp_g(d$species) + st_g(site_lv) + sig * rt(nrow(d), df_t) / sqrt(T)
+    gr <- as.vector(Xg %*% bg[s, ]) + sp_g(d$species) + st_g(site_lv) + sample(res_g, nrow(d), replace = TRUE) / sqrt(T)
     alive[, s] <- al; dbh2[al, s] <- d$dbh[al] * exp(gr[al] * T)
   }
   list(alive = alive, dbh2 = dbh2)

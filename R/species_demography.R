@@ -153,7 +153,11 @@ lrt <- function(a, b) { d <- 2 * (as.numeric(logLik(b)) - as.numeric(logLik(a)))
 mort_tests <- rbind(species_given_transect = lrt(mT, m0), transect_given_species = lrt(mS, m0), interaction = lrt(m0, m1))
 ts <- tt[tt$status == "survivor", ]; ts$g <- log(ts$dbh2 / ts$dbh1) / Tint[as.character(ts$transect)]
 fitg <- function(f) glmmTMB(f, data = ts, family = t_family())   # Student t errors: growth residuals are heavy-tailed
-g0 <- fitg(g ~ species + transect + (1 | block)); g1 <- fitg(g ~ species * transect + (1 | block))
+g0 <- fitg(g ~ species + transect + (1 | block))
+## the interaction design is rank-deficient (only Taxodium at Upper); from the default start the t fit fails, so start
+## its degrees of freedom at the main-effects fit's
+g1 <- glmmTMB(g ~ species * transect + (1 | block), data = ts, family = t_family(), start = list(psi = log(family_params(g0))))
+stopifnot(isTRUE(g1$sdr$pdHess))
 gT <- fitg(g ~ transect + (1 | block)); gS <- fitg(g ~ species + (1 | block))
 grow_tests <- rbind(species_given_transect = lrt(gT, g0), transect_given_species = lrt(gS, g0), interaction = lrt(g0, g1))
 cat("tree-level mortality (", nrow(tt), "stems)\n"); print(round(mort_tests, 4)); cat("tree-level growth\n"); print(round(grow_tests, 4))
