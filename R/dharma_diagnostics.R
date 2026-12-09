@@ -19,7 +19,8 @@
 ## count (p_raw_boot_nsim; 0/1 residuals are randomised, so it can differ from p_raw). Read p_cal; p_raw is nominal.
 ## Then structural checks the residuals point to, with the key estimate under each: for mortality a curved size effect
 ## (quadratic log DBH), a size effect differing by transect and a size slope by species (LRT); for growth,
-## size-dependent variance (dispformula) and heavy tails (Student t); for the recruitment counts, the other family.
+## size-dependent variance (dispformula) and heavy tails (Student t), or for t fits the Gaussian and a size-dependent
+## scale; for the recruitment counts, the other family. t fits are simulated by sim_y (glmmTMB 1.1.8 cannot).
 suppressPackageStartupMessages({ library(glmmTMB); library(DHARMa) })
 arg <- function(i, def) { a <- commandArgs(TRUE); if (length(a) >= i && nzchar(a[i])) a[i] else def }
 out <- arg(1, "cff_outputs/dharma"); wf <- arg(2, "cff_outputs/block_full"); dir.create(out, FALSE, TRUE)
@@ -116,21 +117,37 @@ all_tests <- function(r, m, x) {
                    data.frame(level = "tree", test = paste0("Levene across ", lab), statistic = NA, p = cc$homogeneity$`Pr(>F)`[1]))) }
   do.call(rbind, t) }
 quiet <- function(e) suppressWarnings(suppressMessages(e))
+## glmmTMB 1.1.8's simulate() does not support the Student t family: it silently returns the observed response.
+## For t fits, simulate unconditionally as DHARMa 0.4.6 does for the other families: fixed effects, new draws of
+## every (intercept-only) random effect, then scaled t residuals.
+sim_y <- function(m, nsim) {
+  if (family(m)$family != "t") return(simulate(m, nsim = nsim))
+  bars <- vapply(lme4::findbars(formula(m)), deparse1, "")
+  stopifnot(all(grepl("^1 \\| ", bars)))
+  mu <- predict(m, re.form = NA); sg <- predict(m, type = "disp"); df <- unname(family_params(m)); vc <- VarCorr(m)$cond
+  as.data.frame(lapply(seq_len(nsim), function(k) { e <- mu
+    for (g in names(vc)) { lv <- factor(m$frame[[g]]); e <- e + rnorm(nlevels(lv), 0, attr(vc[[g]], "stddev")[[1]])[as.integer(lv)] }
+    e + sg * rt(length(mu), df) }), col.names = paste0("sim_", seq_len(nsim))) }
+sim_res <- function(m, n, seed = NULL) {
+  if (family(m)$family != "t") return(simulateResiduals(m, n = n, seed = seed, plot = FALSE))
+  if (!is.null(seed)) set.seed(seed)
+  createDHARMa(simulatedResponse = as.matrix(sim_y(m, n)), observedResponse = m$frame[[1]],
+               fittedPredictedResponse = predict(m, type = "response"), integerResponse = FALSE) }
 res_all <- list(); tab <- list(); boot_all <- list()
 ONLY_STRUCT <- Sys.getenv("CFF_DHARMA_STRUCTURE_ONLY") == "1"
 if (!ONLY_STRUCT) {
 for (nm in names(M)) {
   x <- M[[nm]]; m <- x$fit; fam <- family(m)$family; fr <- x$data; preds <- preds_of(fr)
   cat("==", nm, "|", fam, "| n", nrow(fr), "\n")
-  r <- simulateResiduals(m, n = NSIM, seed = 20261209, plot = FALSE); res_all[[nm]] <- r
+  r <- sim_res(m, n = NSIM, seed = 20261209); res_all[[nm]] <- r
   obs <- quiet(all_tests(r, m, x))
   ## parametric bootstrap calibration (observed tests recomputed at the bootstrap's simulation count)
-  obs_b <- quiet(all_tests(simulateResiduals(m, n = NSIM_B, seed = 20261209, plot = FALSE), m, x))
-  set.seed(20261209); ysim <- simulate(m, nsim = B); y <- names(fr)[1]
+  obs_b <- quiet(all_tests(sim_res(m, n = NSIM_B, seed = 20261209), m, x))
+  set.seed(20261209); ysim <- sim_y(m, nsim = B); y <- names(fr)[1]
   pb <- sapply(seq_len(B), function(b) { d2 <- fr; d2[[y]] <- ysim[[b]]
     m2 <- tryCatch(quiet(glmmTMB(formula(m), data = d2, family = family(m), REML = isTRUE(m$modelInfo$REML))), error = function(e) NULL)
     if (is.null(m2) || !isTRUE(m2$sdr$pdHess)) return(rep(NA_real_, nrow(obs_b)))
-    tb <- quiet(all_tests(simulateResiduals(m2, n = NSIM_B, plot = FALSE), m2, x)); tb$p[match(paste(obs_b$level, obs_b$test), paste(tb$level, tb$test))] })
+    tb <- quiet(all_tests(sim_res(m2, n = NSIM_B), m2, x)); tb$p[match(paste(obs_b$level, obs_b$test), paste(tb$level, tb$test))] })
   pb <- matrix(pb, nrow = nrow(obs_b)); boot_all[[nm]] <- pb; nb <- rowSums(!is.na(pb))
   if (max(nb) < 0.8 * B) warning(nm, ": only ", max(nb), " of ", B, " bootstrap refits converged; its calibration rests on those")
   p_cal <- (1 + rowSums(pb <= obs_b$p, na.rm = TRUE)) / (nb + 1)
@@ -175,6 +192,9 @@ for (nm in names(M)) { m <- M[[nm]]$fit; fam <- family(m)$family; fr <- M[[nm]]$
     if (any(grepl("1 \\| species", deparse1(f)))) alt[["size slope by species"]] <- list(f = update(f, as.formula(paste0(". ~ . - (1 | species) + (1 + ", sv, " | species)"))), fam = family(m), disp = ~1) }
   if (fam == "poisson") alt[["negative binomial"]] <- list(f = f, fam = nbinom2(), disp = ~1)
   if (fam == "nbinom2") alt[["Poisson"]] <- list(f = f, fam = poisson(), disp = ~1)
+  if (fam == "t") {
+    alt[["Gaussian"]] <- list(f = f, fam = gaussian(), disp = ~1)
+    if (!is.na(sv)) alt[["Student t, scale ~ size"]] <- list(f = f, fam = t_family(), disp = as.formula(paste("~", sv))) }
   if (fam == "gaussian") {
     if (!is.na(sv)) alt[["variance ~ size"]] <- list(f = f, fam = gaussian(), disp = as.formula(paste("~", sv)))
     alt[["Student t"]] <- list(f = f, fam = t_family(), disp = ~1) }
@@ -184,12 +204,14 @@ for (nm in names(M)) { m <- M[[nm]]$fit; fam <- family(m)$family; fr <- M[[nm]]$
   for (a in names(alt)) { ma <- tryCatch(quiet(glmmTMB(alt[[a]]$f, data = fr, family = alt[[a]]$fam, dispformula = alt[[a]]$disp)), error = function(e) NULL)
     if (is.null(ma) || !isTRUE(ma$sdr$pdHess)) next; ba <- est(ma, k)
     chk[[paste(nm, a)]] <- data.frame(model = nm, variant = a, key = ifelse(is.na(k), "", k), estimate = ba[1], se = ba[2], p = ba[3],
-      dAIC = AIC(ma) - AIC(m), p_vs_fitted = if (a == "Student t") NA else lrt(m, ma)) } }
-## grow_pop has no single key term: its species / transect likelihood-ratio tests under the Student t
+      dAIC = AIC(ma) - AIC(m), p_vs_fitted = if (a %in% c("Student t", "Gaussian")) NA else lrt(m, ma)) } }
+## grow_pop has no single key term: its species / transect likelihood-ratio tests under the other error family
 if ("grow_pop" %in% names(M)) { g0 <- M$grow_pop$fit; fr <- M$grow_pop$data
-  ft <- function(f) quiet(glmmTMB(f, data = fr, family = t_family()))
+  alt_fam <- if (family(g0)$family == "t") gaussian() else t_family()
+  ft <- function(f) quiet(glmmTMB(f, data = fr, family = alt_fam))
   t0 <- ft(g ~ species + transect + (1 | block)); tT <- ft(g ~ transect + (1 | block)); tS <- ft(g ~ species + (1 | block))
-  chk[["grow_pop t lrt"]] <- data.frame(model = "grow_pop", variant = "Student t: LRT species | transect; transect | species", key = "",
+  chk[["grow_pop t lrt"]] <- data.frame(model = "grow_pop", variant = paste0(if (alt_fam$family == "t") "Student t" else "Gaussian",
+    ": LRT species | transect; transect | species"), key = "",
     estimate = NA, se = NA, p = NA, dAIC = AIC(t0) - AIC(g0), p_vs_fitted = NA,
     lrt_species = lrt(tT, t0), lrt_transect = lrt(tS, t0)) }
 chk <- do.call(rbind, lapply(chk, function(d) { for (cc in c("lrt_species", "lrt_transect")) if (!cc %in% names(d)) d[[cc]] <- NA; d }))

@@ -74,7 +74,7 @@ cat(sprintf("Resurvey trees in the models: %d (%d dead); survivors with growth: 
             nrow(tr), sum(tr$dead), sum(!is.na(tr$g))))
 
 fit_m <- function(f, d) glmmTMB(f, family = binomial(link = "cloglog"), data = d)
-fit_g <- function(f, d) glmmTMB(f, data = d[!is.na(d$g), ])
+fit_g <- function(f, d) glmmTMB(f, data = d[!is.na(d$g), ], family = t_family())   # Student t errors: heavy-tailed growth
 fm <- list(base = dead ~ ld_c + hp_c + (1 | species) + (1 | site) + offset(log(interval)),
            quad = dead ~ ld_c + hp_c + I(hp_c^2) + (1 | species) + (1 | site) + offset(log(interval)),
            tol  = dead ~ ld_c + hp_c + fl_c:hp_c + (1 | species) + (1 | site) + offset(log(interval)))
@@ -96,8 +96,9 @@ coef_tab <- function(f, what) { s <- summary(f)$coefficients$cond
 vc <- function(f) { v <- VarCorr(f)$cond; c(species = attr(v$species, "stddev")[[1]], site = attr(v$site, "stddev")[[1]]) }
 mods <- rbind(coef_tab(M$fit, "mortality"), coef_tab(G$fit, "growth"),
               data.frame(model = c("mortality", "mortality", "growth", "growth", "growth"),
-                         term = c("sd(species)", "sd(site)", "sd(species)", "sd(site)", "sd(residual)"),
-                         estimate = c(vc(M$fit), vc(G$fit), sigma(G$fit)), se = NA, p = NA))
+                         term = c("sd(species)", "sd(site)", "sd(species)", "sd(site)", "scale(residual, Student t)"),
+                         estimate = c(vc(M$fit), vc(G$fit), sigma(G$fit)), se = NA, p = NA),
+              data.frame(model = "growth", term = "df(residual, Student t)", estimate = unname(family_params(G$fit)), se = NA, p = NA))
 print(transform(mods, estimate = signif(estimate, 3), se = signif(se, 3), p = signif(p, 3)), row.names = FALSE)
 
 ## ---- simulator ---------------------------------------------------------------------
@@ -120,13 +121,13 @@ simulate_fates <- function(Mf, Gf, d, T, nsim, keep_site = TRUE) {
   sp_m <- re_draw(Mf, "species"); sp_g <- re_draw(Gf, "species")
   st_m <- re_draw(Mf, "site"); st_g <- re_draw(Gf, "site")
   site_lv <- if (keep_site) d$site else paste0("new_", d$site)
-  sig <- sigma(Gf)
+  sig <- sigma(Gf); df_t <- unname(family_params(Gf))   # Student t residuals (scale sig, df_t)
   alive <- matrix(FALSE, nrow(d), nsim); dbh2 <- matrix(NA_real_, nrow(d), nsim)
   for (s in seq_len(nsim)) {
     eta <- as.vector(Xm %*% bm[s, ]) + sp_m(d$species) + st_m(site_lv)
     p_dead <- 1 - exp(-exp(eta) * T)
     al <- runif(nrow(d)) > p_dead
-    gr <- as.vector(Xg %*% bg[s, ]) + sp_g(d$species) + st_g(site_lv) + rnorm(nrow(d), 0, sig / sqrt(T))
+    gr <- as.vector(Xg %*% bg[s, ]) + sp_g(d$species) + st_g(site_lv) + sig * rt(nrow(d), df_t) / sqrt(T)
     alive[, s] <- al; dbh2[al, s] <- d$dbh[al] * exp(gr[al] * T)
   }
   list(alive = alive, dbh2 = dbh2)
@@ -138,7 +139,7 @@ bc <- function(a, b) { sp <- union(names(a), names(b)); a <- a[sp]; b <- b[sp]; 
 loto <- do.call(rbind, lapply(names(code), function(t) {
   dtr <- tr[tr$transect != t, ]; dts <- tr[tr$transect == t, ]
   Mf <- glmmTMB(formula(M$fit), family = binomial(link = "cloglog"), data = dtr)
-  Gf <- glmmTMB(formula(G$fit), data = dtr[!is.na(dtr$g), ])
+  Gf <- glmmTMB(formula(G$fit), data = dtr[!is.na(dtr$g), ], family = family(G$fit))
   sim <- simulate_fates(Mf, Gf, dts, unique(dts$interval), 300, keep_site = FALSE)
   ba1 <- tapply(ba(dts$dbh1), dts$species, sum)
   obs2 <- tapply(ifelse(dts$dead == 1, 0, ba(dts$dbh2)), dts$species, sum)

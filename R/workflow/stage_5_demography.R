@@ -102,8 +102,10 @@ if (requireNamespace("DHARMa", quietly = TRUE)) {
 dg <- dm |> filter(dead == 0) |>
   left_join(tr_main |> select(tree_id, dbh2_g = dbh2), by = "tree_id") |>
   mutate(rgr = log(dbh2_g / dbh1) / interval_yr) |> filter(is.finite(rgr))
+## Student t errors: growth residuals are heavy-tailed (DHARMa; t fits better by ~70-120 AIC units).
+## glmmTMB 1.1.8's simulate() does not support the t family (it returns the data); see R/dharma_diagnostics.R.
 m_grow <- glmmTMB(rgr ~ (shade_c + flood_c + sal_c) * transect + log_dbh_c + crowd_s +
-                    (1 | species) + (1 | segment_id), data = dg)
+                    (1 | species) + (1 | segment_id), family = t_family(), data = dg)
 grow_slopes <- filter_slopes(m_grow)
 results$m_grow <- m_grow; results$grow_slopes <- grow_slopes
 cat("\n[Stage 5b] Growth: RGR slope per tolerance unit (positive = tolerant species grow faster):\n")
@@ -126,7 +128,7 @@ if (UNIT == "block") {
   m_mort_hp <- glmmTMB(f_mort_hp, family = binomial(link = "cloglog"), data = dm[!is.na(dm$hp_c), ])
   dg$hp_c <- dg$block_hp_gs - hp_mean
   m_grow_hp <- glmmTMB(rgr ~ transect + (shade_c + sal_c) * transect + flood_c * hp_c + log_dbh_c + crowd_s +
-                         (1 | species) + (1 | segment_id), data = dg[!is.na(dg$hp_c), ])
+                         (1 | species) + (1 | segment_id), family = t_family(), data = dg[!is.na(dg$hp_c), ])
   hp_terms <- function(m, what) {
     cf <- summary(m)$coefficients$cond
     k <- c("hp_c", "flood_c", "flood_c:hp_c")

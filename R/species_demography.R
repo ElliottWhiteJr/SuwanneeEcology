@@ -152,7 +152,7 @@ lrt <- function(a, b) { d <- 2 * (as.numeric(logLik(b)) - as.numeric(logLik(a)))
   c(chisq = d, df = df, p = pchisq(d, df, lower.tail = FALSE)) }
 mort_tests <- rbind(species_given_transect = lrt(mT, m0), transect_given_species = lrt(mS, m0), interaction = lrt(m0, m1))
 ts <- tt[tt$status == "survivor", ]; ts$g <- log(ts$dbh2 / ts$dbh1) / Tint[as.character(ts$transect)]
-fitg <- function(f) glmmTMB(f, data = ts, REML = FALSE)
+fitg <- function(f) glmmTMB(f, data = ts, family = t_family())   # Student t errors: growth residuals are heavy-tailed
 g0 <- fitg(g ~ species + transect + (1 | block)); g1 <- fitg(g ~ species * transect + (1 | block))
 gT <- fitg(g ~ transect + (1 | block)); gS <- fitg(g ~ species + (1 | block))
 grow_tests <- rbind(species_given_transect = lrt(gT, g0), transect_given_species = lrt(gS, g0), interaction = lrt(g0, g1))
