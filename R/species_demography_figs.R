@@ -166,12 +166,9 @@ save(g4, "fD4_species_across_transects.png", 11, 5.6)
 
 ## ---- Figure D5: projected trends across all 12 transects (model output) ----
 fs <- r$fs; pp <- r$pp_df
-gname <- c(`1` = "Declines toward the coast", `2` = "Little change", `3` = "Declines everywhere", `4` = "Declines upstream")
-## name projected groups by mean / slope
-gm <- aggregate(cbind(mean, slope) ~ pgroup, pp, mean)
-nm <- sapply(gm$pgroup, function(g) { x <- gm[gm$pgroup == g, ]
-  if (x$mean < -3) "Declines everywhere" else if (x$slope > 0.4) "Loses more toward the coast" else if (x$slope < -0.4) "Loses more upstream" else "Little change; no gradient" })
-pp$gl <- nm[match(pp$pgroup, gm$pgroup)]
+## group by the rank correlation of projected change with river km (|rho| >= 0.7), as reported
+pp$gl <- ifelse(pp$slope >= 0.7, "Loses more toward the coast", ifelse(pp$slope <= -0.7, "Loses more upstream", "Similar along the river"))
+pp$gl <- factor(pp$gl, c("Loses more toward the coast", "Similar along the river", "Loses more upstream"))
 fs <- fs[fs$species %in% pp$species, ]; fs$gl <- pp$gl[match(fs$species, pp$species)]
 ord <- pp$species[order(pp$gl, -pp$mean)]
 fs$spn <- factor(sp_name[fs$species], rev(sp_name[ord]))
@@ -187,7 +184,7 @@ g5 <- ggplot(fs, aes(tx, spn)) + geom_tile(aes(fill = dba), colour = "white", li
        title = "Projected 1996–2017 net basal-area change by species (theoretical resurvey, not observation)") +
   th + theme(axis.text.y = element_text(face = "italic"), strip.text.y = element_text(angle = 0, hjust = 0, size = 8.5),
              panel.grid.major.y = element_blank(), legend.position = "right")
-g5 <- g5 + labs(caption = "From R/build_full_resurvey.R: mortality fitted on the resurvey trees (size, river-stage hydroperiod, flood score × hydroperiod, species and site random effects) and growth (size),\nsimulated on Light's 1996 trees; no recruitment. \nGroups: Ward clustering of each species' mean projected change and its Spearman correlation with log rkm (species at ≥ 3 transects with ≥ 5 stems). Outlined tiles = transects also observed (Figure D1B).") +
+g5 <- g5 + labs(caption = "From R/build_full_resurvey.R: mortality fitted on the resurvey trees (size, river-stage hydroperiod, flood score × hydroperiod, species and site random effects) and growth (size, hydroperiod and its square; Student t errors, residuals resampled),\nsimulated on Light's 1996 trees; no recruitment. \nGroups: Spearman correlation of each species' projected change with river km, |rho| ≥ 0.7 (species at ≥ 3 transects with ≥ 5 stems). Outlined tiles = transects also observed (Figure D1B).") +
   theme(plot.caption = element_text(family = FONT, size = 7.8, hjust = 0, colour = "grey20"))
 save(g5, "fD5_projected_12_transects.png", 11.5, 6.6)
 
