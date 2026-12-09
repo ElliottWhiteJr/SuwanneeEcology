@@ -86,10 +86,13 @@ cat(sprintf("%d Tier 1 scenes, %s to %s (%s)\n", nrow(sc), min(sc$date), max(sc$
             paste(names(table(sc$platform)), table(sc$platform), collapse = ", ")))
 
 ## ---- 2. read windows scene by scene ----
-token <- local({ tok <- NULL; t0 <- 0
-  function() { if (is.null(tok) || as.numeric(Sys.time()) - t0 > 1800) {
+## Read tokens last ~15 minutes (msft:expiry; the token's own start time is backdated a day):
+## fetch a fresh one when less than 8 minutes remain, i.e. before every chunk.
+token <- local({ tok <- NULL; exp_t <- 0
+  function() { if (is.null(tok) || exp_t - as.numeric(Sys.time()) < 480) {
     r <- RETRY("GET", "https://planetarycomputer.microsoft.com/api/sas/v1/token/landsat-c2-l2", times = 5, timeout(60))
-    stop_for_status(r); tok <<- content(r)$token; t0 <<- as.numeric(Sys.time()) }; tok } })
+    stop_for_status(r); d <- content(r); tok <<- d$token
+    exp_t <<- as.numeric(as.POSIXct(d$`msft:expiry`, format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")) }; tok } })
 buf_by_epsg <- lapply(setNames(nm = unique(sc$epsg)), function(e) st_transform(buf, e))
 
 read_scene <- function(i, tok) {
@@ -121,7 +124,7 @@ todo <- which(!file.exists(file.path(cache, paste0(sc$id, ".rds"))))
 if (!is.na(lim)) todo <- head(todo, lim)
 cat(sprintf("%d scenes to read (%d cached), %d workers\n", length(todo), nrow(sc) - length(which(!file.exists(file.path(cache, paste0(sc$id, ".rds"))))), cores))
 t_start <- Sys.time(); errs <- character(0)
-for (ch in split(todo, ceiling(seq_along(todo) / 200))) {
+for (ch in split(todo, ceiling(seq_along(todo) / 100))) {   # ~1 min per chunk, well inside a token
   tok <- token()
   st <- unlist(parallel::mclapply(ch, read_scene, tok = tok, mc.cores = cores, mc.preschedule = FALSE))
   bad <- grepl("^error", st); errs <- c(errs, paste(sc$id[ch][bad], st[bad]))
