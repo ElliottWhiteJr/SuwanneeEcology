@@ -1,7 +1,7 @@
 ## Annual Landsat composites around the 12 Light transects, and a first look at canopy trends
 ## (branch remote-sensing; after R/fetch_landsat.R).
 ##
-## Screening of each observation: QA clear, not water, cloud, cloud shadow, dilated cloud or
+## Screening (R/landsat_screen.R, shared with R/rs_ground_link.R): QA clear, not water, cloud, cloud shadow, dilated cloud or
 ## cirrus; all six reflectances within 0-1; blue reflectance <= CFF_LS_MAXBLUE (default 0.10;
 ## haze and cloud edges the QA word misses, e.g. 1984-05-05 flagged clear with red 0.63).
 ## Landsat 8/9 OLI is put on the TM/ETM+ scale with Roy et al. (2016) OLS coefficients
@@ -20,45 +20,18 @@
 ##   landsat_trend_gradient.csv   Spearman of the transect slopes with river km
 ## Figures (cff_outputs/landsat/): fL1 leaf-on NDMI by transect and year, fL2 slope vs river km.
 suppressPackageStartupMessages({ library(data.table); library(ggplot2) })
+source(file.path("R", "landsat_screen.R"))
 set.seed(20261209)
 out <- file.path("data", "landsat"); figd <- file.path("cff_outputs", "landsat"); dir.create(figd, showWarnings = FALSE, recursive = TRUE)
-maxblue <- as.numeric(Sys.getenv("CFF_LS_MAXBLUE", "0.10"))
-harm <- Sys.getenv("CFF_LS_HARMONISE", "1") != "0"
 on_m <- as.integer(strsplit(Sys.getenv("CFF_LS_MONTHS", "5,6,7,8,9"), ",")[[1]]); off_m <- c(12L, 1L, 2L)
 t1 <- 1996; t2 <- 2017
 
 obs <- readRDS(file.path(out, "landsat_obs.rds"))
 px <- fread(file.path(out, "landsat_pixels.csv"))
 tr <- fread(file.path("data", "light_transects.csv"))[, .(transect, name, reach, rkm = suppressWarnings(as.numeric(rkm)))]
-## KN and KI lie side by side (rkm 31.2): 63 pixels are within 90 m of both lines and were read
-## once per transect window. Keep one observation per pixel and scene, and give each shared
-## pixel to the nearer line.
-obs <- unique(obs, by = c("pixel", "id"))
-setorder(px, pixel, dist_line_m); px <- px[!duplicated(pixel)]
-n0 <- nrow(obs)
-
-## ---- screening ----
-sr <- c("blue", "green", "red", "nir08", "swir16", "swir22")
-for (b in sr) set(obs, j = b, value = obs[[b]] * 2.75e-5 - 0.2)
-obs <- obs[clear & !water & !cloud & !shadow & !cirrus & bitwAnd(qa_pixel, 2L) == 0L]
-n1 <- nrow(obs)
-ok <- Reduce(`&`, lapply(sr, function(b) obs[[b]] > 0 & obs[[b]] < 1)) & obs$blue <= maxblue
-obs <- obs[ok]
-cat(sprintf("observations: %d read, %d QA clear, %d after reflectance and haze screen (blue <= %.2f)\n", n0, n1, nrow(obs), maxblue))
-
-## ---- OLI -> ETM+ (Roy et al. 2016, OLS; LandTrendr harmonisation) ----
-if (harm) {
-  slope <- c(blue = 0.8850, green = 0.9317, red = 0.9372, nir08 = 0.8339, swir16 = 0.8639, swir22 = 0.9165)
-  itcp <- c(blue = 0.0183, green = 0.0123, red = 0.0123, nir08 = 0.0448, swir16 = 0.0306, swir22 = 0.0116)
-  oli <- obs$platform %in% c("landsat-8", "landsat-9")
-  for (b in sr) set(obs, i = which(oli), j = b, value = itcp[[b]] + slope[[b]] * obs[[b]][oli])
-}
-
-## ---- indices ----
-obs[, `:=`(ndvi = (nir08 - red) / (nir08 + red), ndmi = (nir08 - swir16) / (nir08 + swir16),
-           nbr = (nir08 - swir22) / (nir08 + swir22),
-           tcw = 0.0315 * blue + 0.2021 * green + 0.3102 * red + 0.1594 * nir08 - 0.6806 * swir16 - 0.6109 * swir22)]
-obs[, `:=`(month = as.integer(format(date, "%m")), year = as.integer(format(date, "%Y")))]
+scr <- landsat_screened(obs, px); obs <- scr$obs; px <- scr$px
+cat(sprintf("observations: %d read, %d QA clear, %d after reflectance and haze screen (blue <= %.2f)\n",
+            scr$counts[["read"]], scr$counts[["qa_clear"]], scr$counts[["kept"]], scr$counts[["maxblue"]]))
 obs[, season := fifelse(month %in% on_m, "leaf_on", fifelse(month %in% off_m, "leaf_off", NA_character_))]
 obs <- obs[!is.na(season)]
 obs[season == "leaf_off" & month == 12L, year := year + 1L]
