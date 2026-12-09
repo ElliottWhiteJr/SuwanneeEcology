@@ -61,6 +61,7 @@ landsat_xcal <- function(obs, indices = ls_indices, on_m = 5:9) {
   obs <- obs[!(platform == "landsat-7" & year > l7_end)]
   sensor_diff <- function(a, b, yrs, v) {
     m <- obs[platform %in% c(a, b) & year %in% yrs & month %in% on_m, .(y = median(get(v))), by = .(pixel, year, platform)]
+    if (!nrow(m)) return(list(diff = NA_real_, n = 0L))
     w <- dcast(m, pixel + year ~ platform, value.var = "y")
     if (!all(c(a, b) %in% names(w))) return(list(diff = NA_real_, n = 0L))
     d <- w[[b]] - w[[a]]
