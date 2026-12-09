@@ -1,0 +1,166 @@
+## DHARMa residual diagnostics for the glmmTMB models (simulation-based scaled residuals).
+## Rscript R/dharma_diagnostics.R [out_dir = cff_outputs/dharma] [workflow_dir = cff_outputs/block_full]
+## Run from the repository root after the full workflow, R/build_full_resurvey.R, R/species_demography.R and
+## R/fia_range_figs.R (each saves its fitted models). CFF_DHARMA_NSIM: simulations for the residuals (default 1000);
+## CFF_DHARMA_BOOT / CFF_DHARMA_BOOT_NSIM: parametric bootstrap datasets (default 100) and their simulations (250).
+##
+## For each model: uniformity (KS), dispersion and outliers on the tree-level residuals; for binomial (0/1) models,
+## where dispersion cannot show at the tree level, the same tests on residuals summed by marker block and by species;
+## residuals against each predictor (uniformity within its levels or fifths, Bonferroni; Levene); and Moran's I of
+## block residuals along the line (inverse distance between block centres, zero weight between transects).
+##
+## CALIBRATION. DHARMa 0.4.6 simulates glmmTMB fits unconditionally (new random effects each draw). The residuals of
+## trees sharing a species or block are then not independent, so KS and within-level tests reject far too often when
+## the model is true (checked: 33-82% at p < 0.05 for the mortality models). Each test is therefore also calibrated by
+## a parametric bootstrap: B datasets simulated from the fitted model, refitted and tested the same way;
+## p_cal = (1 + #{bootstrap p <= observed p}) / (B + 1). Read p_cal; p_raw is DHARMa's nominal value.
+## Then two structural checks the residuals point to: a curved size effect in mortality (quadratic log DBH, LRT) and,
+## for growth, size-dependent variance (dispformula) and heavy tails (Student t), with the key estimate under each.
+suppressPackageStartupMessages({ library(glmmTMB); library(DHARMa) })
+arg <- function(i, def) { a <- commandArgs(TRUE); if (length(a) >= i && nzchar(a[i])) a[i] else def }
+out <- arg(1, "cff_outputs/dharma"); wf <- arg(2, "cff_outputs/block_full"); dir.create(out, FALSE, TRUE)
+NSIM <- as.integer(Sys.getenv("CFF_DHARMA_NSIM", "1000")); B <- as.integer(Sys.getenv("CFF_DHARMA_BOOT", "100"))
+NSIM_B <- as.integer(Sys.getenv("CFF_DHARMA_BOOT_NSIM", "250"))
+
+## ---- the models and a block id for every row ----
+blk <- read.csv("data/transect_blocks.csv"); blk$mid <- (blk$from_m + blk$to_m) / 2
+geo <- read.csv("data/tree_geometry.csv"); trees <- read.csv("data/trees.csv", stringsAsFactors = FALSE)
+W <- readRDS(file.path(wf, "cff_results.rds"))
+seg_block <- function(s) { p <- do.call(rbind, strsplit(as.character(s), "_"))     # Stage 5: "Lower_003" -> LK_B03
+  paste0(c(Upper = "MS", Middle = "TK", Lower = "LK")[p[, 1]], "_B", sprintf("%02d", as.integer(p[, 2]))) }
+M <- list()
+for (n in c("m_mort", "m_mort_hp", "m_grow", "m_grow_hp", "m_rec")) {
+  m <- W[[n]]; M[[paste0("stage5_", n)]] <- list(fit = m, src = paste0("Stage 5 (", basename(wf), ")"),
+    block = if ("segment_id" %in% names(m$frame)) seg_block(m$frame$segment_id) else NULL,
+    transect = as.character(m$frame$transect), species = as.character(m$frame$species)) }
+## full-river resurvey models: rebuild the tree order of R/build_full_resurvey.R to recover blocks
+fr <- readRDS("cff_outputs/full_resurvey_models.rds")
+th <- read.csv("data/full_tree_hydro.csv"); th <- th[th$window == "between" & th$source == "resurvey", ]
+tr <- trees[trees$status %in% c("survivor", "dead") & !as.logical(trees$multistem), ]
+tr$hp <- th$hydroperiod[match(tr$tree_id, th$tree_id)]; tr <- tr[!is.na(tr$hp), ]
+stopifnot(nrow(tr) == nrow(fr$mortality$frame), all((tr$status == "dead") == (fr$mortality$frame$dead == 1)))
+trg <- tr[tr$status == "survivor", ]
+M$full_resurvey_mortality <- list(fit = fr$mortality, src = "R/build_full_resurvey.R",
+  block = geo$block_id[match(tr$tree_id, geo$tree_id)], transect = tr$transect, species = tr$species)
+M$full_resurvey_growth <- list(fit = fr$growth, src = "R/build_full_resurvey.R",
+  block = geo$block_id[match(trg$tree_id, geo$tree_id)], transect = trg$transect, species = trg$species)
+for (f in c("cff_outputs/species_demog/demog_models.rds", "cff_outputs/fia/fia_models.rds")) {
+  L <- readRDS(f); for (n in names(L)) { m <- L[[n]]
+    M[[n]] <- list(fit = m, src = basename(f), block = as.character(m$frame$block),
+                   transect = as.character(m$frame$transect), species = as.character(m$frame$species)) } }
+
+## DHARMa re-evaluates the model frame from the original data, which the saved fits do not carry: refit each
+## model on its own stored frame (offset columns renamed) and check the log-likelihood is unchanged
+refit_frame <- function(m) {
+  d <- m$frame; f <- formula(m); oc <- grep("^offset\\(", names(d))
+  for (k in seq_along(oc)) { on <- paste0("off_", k); tl <- names(d)[oc[k]]
+    f <- as.formula(sub(tl, paste0("offset(", on, ")"), deparse1(f), fixed = TRUE)); names(d)[oc[k]] <- on }
+  attr(d, "terms") <- NULL
+  m2 <- glmmTMB(f, data = d, family = family(m), REML = isTRUE(m$modelInfo$REML))
+  stopifnot(abs(as.numeric(logLik(m2)) - as.numeric(logLik(m))) < 1e-4)
+  list(fit = m2, data = d) }
+## a fit without a positive-definite Hessian (logLik NA) has no valid likelihood: report it, do not diagnose it
+skipped <- list()
+for (nm in names(M)) {
+  m <- M[[nm]]$fit
+  if (!isTRUE(m$sdr$pdHess) || is.na(as.numeric(logLik(m)))) {
+    cat("==", nm, ": not converged (Hessian not positive definite); not diagnosed\n")
+    skipped[[nm]] <- data.frame(source = M[[nm]]$src, family = family(m)$family, n = nrow(m$frame), model = nm, level = "fit",
+      test = "not converged: Hessian not positive definite, logLik NA", statistic = NA, p_raw = NA, p_cal = NA, false_alarm = NA, n_boot = 0)
+    M[[nm]] <- NULL } else { rf <- refit_frame(m); M[[nm]]$fit <- rf$fit; M[[nm]]$data <- rf$data } }
+
+## ---- tests ----
+row <- function(level, test, t) data.frame(level = level, test = test,
+  statistic = { v <- suppressWarnings(as.numeric(t$statistic[1])); if (length(v)) signif(v, 4) else NA }, p = as.numeric(t$p.value)[1])
+blk_xy <- function(ids) { b <- blk[match(ids, blk$block_id), ]; list(ok = !is.na(b$mid), x = b$mid, tr = b$transect) }
+## Moran's I of block residuals: recalculateResiduals sorts groups; blocks with no position (solo_) are dropped
+moran <- function(rr, ids) {
+  g <- sort(unique(ids)); xy <- blk_xy(g); if (sum(xy$ok) < 6) return(NULL)
+  rg <- recalculateResiduals(rr, group = ids, sel = ids %in% g[xy$ok])
+  g2 <- sort(unique(ids[ids %in% g[xy$ok]])); xy <- blk_xy(g2)
+  d <- as.matrix(dist(xy$x)); d[outer(xy$tr, xy$tr, "!=")] <- Inf
+  testSpatialAutocorrelation(rg, distMat = d, plot = FALSE) }
+## numeric predictors with > 5 values are binned into fifths (testQuantiles' qgam fits gave p = 0 on well-fitting models)
+binz <- function(z) if (is.numeric(z) && length(unique(z)) > 5) cut(z, unique(quantile(z, 0:5 / 5)), include.lowest = TRUE) else factor(z)
+preds_of <- function(fr) setdiff(names(fr), c(names(fr)[1], grep("^off_|species|segment_id|block|site", names(fr), value = TRUE)))
+all_tests <- function(r, m, x) {
+  fam <- family(m)$family; bin <- fam == "binomial"; fr <- x$data
+  t <- list(row("tree", "uniformity (KS)", testUniformity(r, plot = FALSE)), row("tree", "dispersion", testDispersion(r, plot = FALSE)),
+            row("tree", "outliers", testOutliers(r, type = if (bin) "bootstrap" else "binomial", plot = FALSE)))
+  for (g in c("block", "species")) { ids <- x[[g]]; if (is.null(ids) || length(unique(ids)) < 5) next
+    rg <- recalculateResiduals(r, group = ids)
+    t <- c(t, list(row(g, "uniformity (KS)", testUniformity(rg, plot = FALSE)), row(g, "dispersion", testDispersion(rg, plot = FALSE)))) }
+  if (!is.null(x$block)) { mo <- moran(r, x$block); if (!is.null(mo)) t <- c(t, list(row("block", "Moran's I along line", mo))) }
+  for (v in preds_of(fr)) { z <- binz(fr[[v]]); lab <- if (nlevels(z) < length(unique(fr[[v]]))) paste0(v, " (fifths)") else v
+    pdf(NULL); cc <- testCategorical(r, catPred = z, plot = TRUE); dev.off()   # 0.4.6 needs a device even with plot = FALSE
+    t <- c(t, list(data.frame(level = "tree", test = paste0("uniformity within levels of ", lab, " (Bonferroni)"), statistic = NA,
+                              p = min(1, min(cc$uniformity$p.value) * nlevels(z))),
+                   data.frame(level = "tree", test = paste0("Levene across ", lab), statistic = NA, p = cc$homogeneity$`Pr(>F)`[1]))) }
+  do.call(rbind, t) }
+quiet <- function(e) suppressWarnings(suppressMessages(e))
+res_all <- list(); tab <- list(); boot_all <- list()
+for (nm in names(M)) {
+  x <- M[[nm]]; m <- x$fit; fam <- family(m)$family; fr <- x$data; preds <- preds_of(fr)
+  cat("==", nm, "|", fam, "| n", nrow(fr), "\n")
+  r <- simulateResiduals(m, n = NSIM, seed = 20261209, plot = FALSE); res_all[[nm]] <- r
+  obs <- quiet(all_tests(r, m, x))
+  ## parametric bootstrap calibration (observed tests recomputed at the bootstrap's simulation count)
+  obs_b <- quiet(all_tests(simulateResiduals(m, n = NSIM_B, seed = 20261209, plot = FALSE), m, x))
+  set.seed(20261209); ysim <- simulate(m, nsim = B); y <- names(fr)[1]
+  pb <- sapply(seq_len(B), function(b) { d2 <- fr; d2[[y]] <- ysim[[b]]
+    m2 <- tryCatch(quiet(glmmTMB(formula(m), data = d2, family = family(m), REML = isTRUE(m$modelInfo$REML))), error = function(e) NULL)
+    if (is.null(m2) || !isTRUE(m2$sdr$pdHess)) return(rep(NA_real_, nrow(obs_b)))
+    tb <- quiet(all_tests(simulateResiduals(m2, n = NSIM_B, plot = FALSE), m2, x)); tb$p[match(paste(obs_b$level, obs_b$test), paste(tb$level, tb$test))] })
+  pb <- matrix(pb, nrow = nrow(obs_b)); boot_all[[nm]] <- pb; nb <- rowSums(!is.na(pb))
+  if (max(nb) < 0.8 * B) stop(nm, ": only ", max(nb), " of ", B, " bootstrap refits converged")
+  p_cal <- (1 + rowSums(pb <= obs_b$p, na.rm = TRUE)) / (nb + 1)
+  tab[[nm]] <- data.frame(source = x$src, family = fam, n = nrow(fr), model = nm, level = obs$level, test = obs$test,
+                          statistic = obs$statistic, p_raw = signif(obs$p, 3), p_cal = signif(p_cal, 3),
+                          false_alarm = signif(rowMeans(pb < 0.05, na.rm = TRUE), 2), n_boot = nb)
+  ## figure: QQ + residuals vs predicted, then residuals vs each predictor
+  ragg::agg_png(file.path(out, paste0(nm, ".png")), width = 12, height = 5.2 + 3.6 * ceiling(length(preds) / 4), units = "in", res = 110)
+  layout(rbind(c(1, 1, 2, 2), matrix(2 + seq_len(4 * ceiling(length(preds) / 4)), ncol = 4, byrow = TRUE)), heights = c(1.45, rep(1, ceiling(length(preds) / 4))))
+  par(mar = c(4.2, 4.2, 3, 1)); quiet({ plotQQunif(r, main = paste(nm, "- QQ (uniform; nominal tests)")); plotResiduals(r, main = "Residuals vs predicted")
+  for (v in preds) plotResiduals(r, form = binz(fr[[v]]), xlab = v, main = v) })
+  for (k in seq_len(4 * ceiling(length(preds) / 4) - length(preds))) plot.new()
+  dev.off()
+}
+tab <- do.call(rbind, c(tab, skipped)); rownames(tab) <- NULL
+write.csv(tab, file.path(out, "dharma_tests.csv"), row.names = FALSE)
+cat("\nTests with calibrated p < 0.05 (", sum(tab$p_cal < 0.05, na.rm = TRUE), "of", sum(!is.na(tab$p_cal)), "; nominal:", sum(tab$p_raw < 0.05, na.rm = TRUE), "):\n")
+print(tab[!is.na(tab$p_cal) & tab$p_cal < 0.05, c("model", "level", "test", "p_raw", "p_cal", "false_alarm")], row.names = FALSE)
+
+## ---- structural checks ----
+## key estimate per model (the term the analysis reports)
+key <- c(stage5_m_mort_hp = "flood_c:hp_c", stage5_m_grow_hp = "flood_c:hp_c", full_resurvey_mortality = "hp_c:fl_c",
+         full_resurvey_growth = "hp_c", mort_edge = "edge_anyTRUE", mort_dist = "dlim", mort_fia_edge = "edgeTRUE", mort_fia_share = "lf")
+size_var <- function(fr) intersect(c("log_dbh_c", "ld_c", "ld"), names(fr))[1]
+est <- function(m, k) { if (is.na(k)) return(c(NA, NA, NA)); s <- summary(m)$coefficients$cond
+  if (!k %in% rownames(s)) return(c(NA, NA, NA)); unname(s[k, c(1, 2, 4)]) }
+lrt <- function(a, b) pchisq(2 * (as.numeric(logLik(b)) - as.numeric(logLik(a))), attr(logLik(b), "df") - attr(logLik(a), "df"), lower.tail = FALSE)
+chk <- list()
+for (nm in names(M)) { m <- M[[nm]]$fit; fam <- family(m)$family; fr <- M[[nm]]$data; sv <- size_var(fr); k <- unname(key[nm]); f <- formula(m)
+  alt <- list()
+  if (fam == "binomial" && !is.na(sv)) alt[["quadratic size"]] <- list(f = update(f, as.formula(paste0(". ~ . + I(", sv, "^2)"))), fam = family(m), disp = ~1)
+  if (fam == "gaussian") {
+    if (!is.na(sv)) alt[["variance ~ size"]] <- list(f = f, fam = gaussian(), disp = as.formula(paste("~", sv)))
+    alt[["Student t"]] <- list(f = f, fam = t_family(), disp = ~1) }
+  b0 <- est(m, k)
+  chk[[nm]] <- data.frame(model = nm, variant = "as fitted", key = ifelse(is.na(k), "", k), estimate = b0[1], se = b0[2], p = b0[3],
+                          dAIC = 0, p_vs_fitted = NA)
+  for (a in names(alt)) { ma <- tryCatch(quiet(glmmTMB(alt[[a]]$f, data = fr, family = alt[[a]]$fam, dispformula = alt[[a]]$disp)), error = function(e) NULL)
+    if (is.null(ma)) next; ba <- est(ma, k)
+    chk[[paste(nm, a)]] <- data.frame(model = nm, variant = a, key = ifelse(is.na(k), "", k), estimate = ba[1], se = ba[2], p = ba[3],
+      dAIC = AIC(ma) - AIC(m), p_vs_fitted = if (a == "Student t") NA else lrt(m, ma)) } }
+## grow_pop has no single key term: its species / transect likelihood-ratio tests under the Student t
+if ("grow_pop" %in% names(M)) { g0 <- M$grow_pop$fit; fr <- M$grow_pop$data
+  ft <- function(f) quiet(glmmTMB(f, data = fr, family = t_family()))
+  t0 <- ft(g ~ species + transect + (1 | block)); tT <- ft(g ~ transect + (1 | block)); tS <- ft(g ~ species + (1 | block))
+  chk[["grow_pop t lrt"]] <- data.frame(model = "grow_pop", variant = "Student t: LRT species | transect; transect | species", key = "",
+    estimate = NA, se = NA, p = NA, dAIC = AIC(t0) - AIC(g0), p_vs_fitted = NA,
+    lrt_species = lrt(tT, t0), lrt_transect = lrt(tS, t0)) }
+chk <- do.call(rbind, lapply(chk, function(d) { for (cc in c("lrt_species", "lrt_transect")) if (!cc %in% names(d)) d[[cc]] <- NA; d }))
+rownames(chk) <- NULL; num <- sapply(chk, is.numeric); chk[num] <- lapply(chk[num], signif, 3)
+write.csv(chk, file.path(out, "dharma_structure_checks.csv"), row.names = FALSE)
+cat("\nStructural checks\n"); print(chk, row.names = FALSE)
+saveRDS(list(tests = tab, structure = chk, residuals = res_all, boot_p = boot_all), file.path(out, "dharma.rds"))

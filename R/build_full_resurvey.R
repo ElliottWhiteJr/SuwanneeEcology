@@ -87,6 +87,8 @@ pick <- function(fl, fitter) {
   list(fit = fits[[k]], name = k, aic = a)
 }
 M <- pick(fm, fit_m); G <- pick(fg, fit_g)
+dir.create("cff_outputs", showWarnings = FALSE)
+saveRDS(list(mortality = M$fit, growth = G$fit), file.path("cff_outputs", "full_resurvey_models.rds"))   # for R/dharma_diagnostics.R
 cat(sprintf("Mortality model: %s (AIC %s)\nGrowth model: %s (AIC %s)\n", M$name,
             paste(names(M$aic), round(M$aic, 1), collapse = ", "), G$name, paste(names(G$aic), round(G$aic, 1), collapse = ", ")))
 coef_tab <- function(f, what) { s <- summary(f)$coefficients$cond

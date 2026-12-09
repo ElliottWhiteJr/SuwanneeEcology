@@ -126,4 +126,5 @@ d9c <- ggplot(sm, aes(100 * f, dead / n)) + geom_linerange(aes(ymin = lo, ymax =
 g9 <- (d9a | d9b | d9c) + plot_layout(widths = c(1.1, 1, 1))
 save(g9, "fD9_fia_comparison.png", 15, 6.4)
 saveRDS(list(rq = rq, agree = agree, em = em, p_rare = p_rare, rho_f = rho_f, p_rho = p_rho), file.path(fd, "fia_tests.rds"))
+saveRDS(list(mort_fia_edge = m1, mort_fia_share = m2), file.path(fd, "fia_models.rds"))   # for R/dharma_diagnostics.R
 cat("ok\n")

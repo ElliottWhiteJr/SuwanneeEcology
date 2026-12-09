@@ -236,3 +236,4 @@ saveRDS(list(pops = pops, rng = rng, lsh = lsh, rk = rk, co = co, hc = hc, k = k
              rho_cen = rho_cen, p_cen = p_cen, fs = fs, pp_df = pp_df, rp = rp, edge_mort = edge_mort, rare_tab = rare_tab,
              p_rare_edge = p_rare_edge, w_obs = w_obs, NMIN = NMIN), file.path(out, "demog.rds"))
 write.csv(pops, file.path(out, "population_demography.csv"), row.names = FALSE)
+saveRDS(list(mort_pop = m0, grow_pop = g0, mort_all = a0, mort_edge = e1, mort_dist = e2), file.path(out, "demog_models.rds"))   # for R/dharma_diagnostics.R

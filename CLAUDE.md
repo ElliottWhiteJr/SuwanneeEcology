@@ -64,6 +64,7 @@ R/build_range_maps.R               distance to the nearest non-coastal edge of L
 R/build_fia_ranges.R               range position from FIA plots (FL, GA, AL, SC; 2012+): sampled absences, local share
 R/fia_range_figs.R                 Figures D8-D9 and the rarity / mortality tests with FIA classes
 R/build_range_table.R              species at or beyond a range limit (either source) with 1996 abundance
+R/dharma_diagnostics.R             DHARMa residual checks of the glmmTMB models, calibrated by parametric bootstrap; structural checks
 tools/fetch_range_data.sh          downloads Little GeoJSON (wpetry/USTreeAtlas) and FIA DataMart tables into data/
 tools/little_species_map.csv       study species code -> Little map code
 tools/fetch_usda_characteristics.py  USDA PLANTS characteristics for all scored and Light species
@@ -91,12 +92,15 @@ CFF_STOP_AFTER=5 CFF_SIMULATE=FALSE Rscript R/cff_tolerance_filter_workflow.R
 tools/fetch_range_data.sh
 Rscript R/build_range_maps.R && Rscript R/species_demography.R && Rscript R/species_demography_figs.R
 Rscript R/build_fia_ranges.R && Rscript R/fia_range_figs.R && Rscript R/build_range_table.R
+
+# Residual diagnostics of the glmmTMB models (after all of the above; ~30-60 min with 100 bootstrap datasets)
+Rscript R/dharma_diagnostics.R
 ```
 
 - **Spatial unit:** with real data the workflow runs on the survey-marker blocks by default (`CFF_UNIT=block`; Upper 24, Middle 14, Lower 5, from `tree_geometry.csv` and `transect_blocks.csv`, unit area = block sampled area). `CFF_UNIT=segment` restores equal 30 m segments; simulated data always use segments. With blocks, Stage 7d reruns the composition tests on 20, 30 and 50 m segments.
 - **Salinity coding:** `CFF_SALINITY_CODING=usda` runs the workflow on the manuscript (USDA) salinity scores without the Darst floor (8 species lowered; salinity ranges set to the score), e.g. `CFF_SIMULATE=FALSE CFF_SALINITY_CODING=usda CFF_OUT=cff_outputs/block_full_usda Rscript R/cff_tolerance_filter_workflow.R`. Default `darst`.
 - **Real data:** `CFF_SIMULATE=FALSE Rscript R/cff_tolerance_filter_workflow.R` (or set `SIMULATE` in `R/workflow/00_setup.R`), with the CSVs in `data/`. Build them first: `R/build_trees_csv.R`, `R/fetch_gage_data.R`, `R/build_wells_csv.R`, `R/build_geometry.R`, `R/build_hydro_csv.R`, `R/build_well_15min.R` (then `R/build_hydro_csv.R` again), `R/build_block_hydro.R`, `R/build_storm_events.R`, `R/build_hydro_events.R`.
-- **Required packages:** dplyr, tidyr, ggplot2, glmmTMB, emmeans, mclust (plus readxl for `R/build_trees_csv.R`; DHARMa optional).
+- **Required packages:** dplyr, tidyr, ggplot2, glmmTMB, emmeans, mclust (plus readxl for `R/build_trees_csv.R`; DHARMa 0.4.6 for `R/dharma_diagnostics.R`: DHARMa 0.5 needs a newer glmmTMB than 1.1.8, so install 0.4.6 from the CRAN archive rather than upgrading glmmTMB; CRAN is `cloud.r-project.org`, allowed in the SuwanneeEcology environment).
 - **Tested environment:** R 4.3.3, dplyr 1.1.4, glmmTMB 1.1.8, emmeans 1.10.0.
 - **Written out in base R, no package needed:** beta-diversity partitioning, Mann–Kendall/Sen trend tests, trait null models, and the maximum-entropy (CATS) model. This keeps every step visible. Don't swap in betapart, modifiedmk, or FD without checking that the results match.
 
