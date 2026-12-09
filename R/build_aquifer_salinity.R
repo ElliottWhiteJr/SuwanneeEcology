@@ -8,7 +8,8 @@
 ## (R/landsat_timing.R) for the water-year discharge index.
 ##
 ## Steps
-##   - Units harmonised: chloride mg/L; conductance uS/cm (mS/cm x 1000). Values <= 0 dropped;
+##   - Units harmonised: chloride mg/L; conductance uS/cm (mS/cm x 1000, with mislabelled units fixed:
+##     "mS/cm" > 60 taken as uS/cm, "uS/cm" < 5 as mS/cm; < 10 uS/cm dropped). Values <= 0 dropped;
 ##     one value per well, date and variable (median).
 ##   - Wells: SRWMD lists the same well under up to three identifiers (21FLSUW--<9 digits>,
 ##     21FLSUW_WQX-S<9 digits>, 21FLSUW_WQX-<serial> named S<9 digits>), merged on the 9-digit
@@ -56,7 +57,11 @@ rs[, u := tolower(`ResultMeasure/MeasureUnitCode`)]
 rs <- rs[!is.na(v) & v > 0]
 rs[CharacteristicName == "Chloride" & u %in% c("mg/l", ""), `:=`(var = "cl_mgL", val = v)]
 rs[CharacteristicName == "Specific conductance" & grepl("^(umho|us)/cm", u), `:=`(var = "spc_uScm", val = v)]
-rs[CharacteristicName == "Specific conductance" & u == "ms/cm", `:=`(var = "spc_uScm", val = v * 1000)]
+rs[CharacteristicName == "Specific conductance" & u == "ms/cm", `:=`(var = "spc_uScm", val = fifelse(v > 60, v, v * 1000))]
+## mislabelled units: "mS/cm" above 60 is already uS/cm (seawater ~55 mS/cm; 2002-05 spring-vent series),
+## "uS/cm" below 5 is mS/cm (two FDEP spring samples, 2004); anything still below 10 uS/cm is dropped
+rs[var == "spc_uScm" & u != "ms/cm" & v < 5, val := v * 1000]
+rs <- rs[!(var %in% "spc_uScm" & val < 10)]
 rs <- rs[!is.na(var)]
 st[, num := { a <- regmatches(MonitoringLocationIdentifier, regexpr("[0-9]{9}$", MonitoringLocationIdentifier))
               b <- regmatches(MonitoringLocationName, regexpr("[0-9]{9}", MonitoringLocationName))
