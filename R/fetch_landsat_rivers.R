@@ -9,13 +9,16 @@
 ## Environment: CFF_LS_START / CFF_LS_END (1984-01-01 / 2024-12-31), CFF_LS_MAXCLOUD (80), CFF_LS_CORES (8),
 ## CFF_LS_LIMIT (read at most this many new scenes; testing).
 ## Output: data/bigbend/bb_scenes.csv, bb_obs.rds (pixel, river, scene, date, platform, DN, QA bits).
+## CFF_BB_SET=fitwidth reads only the pixels of bb_sample_fitwidth.csv that are not in bb_sample.csv (cache
+## scenes_fitwidth/, output bb_obs_fitwidth.rds); R/landsat_rivers.R combines the two.
 suppressPackageStartupMessages({ library(sf); library(terra); library(jsonlite); library(httr); library(data.table) })
 sf_use_s2(FALSE)
 start <- Sys.getenv("CFF_LS_START", "1984-01-01"); end <- Sys.getenv("CFF_LS_END", "2024-12-31")
 maxcloud <- as.numeric(Sys.getenv("CFF_LS_MAXCLOUD", "80")); months <- eval(parse(text = Sys.getenv("CFF_LS_MONTHS", "5:9")))
 cores <- as.integer(Sys.getenv("CFF_LS_CORES", "8")); lim <- as.integer(Sys.getenv("CFF_LS_LIMIT", NA))
 bands <- c("blue", "green", "red", "nir08", "swir16", "swir22", "qa_pixel")
-od <- file.path("data", "bigbend"); cache <- file.path(od, "scenes"); dir.create(cache, showWarnings = FALSE)
+set_name <- Sys.getenv("CFF_BB_SET", ""); sfx <- if (nzchar(set_name)) paste0("_", set_name) else ""
+od <- file.path("data", "bigbend"); cache <- file.path(od, paste0("scenes", sfx)); dir.create(cache, showWarnings = FALSE)
 stac <- "https://planetarycomputer.microsoft.com/api/stac/v1"
 Sys.setenv(GDAL_DISABLE_READDIR_ON_OPEN = "EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS = ".TIF",
            GDAL_HTTP_MAX_RETRY = "5", GDAL_HTTP_RETRY_DELAY = "3", VSI_CACHE = "TRUE",
@@ -24,6 +27,8 @@ terraOptions(progress = 0)
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
 smp <- fread(file.path(od, "bb_sample.csv"))[, .(pixel, river, x, y)]
+if (nzchar(set_name)) smp <- fread(file.path(od, paste0("bb_sample", sfx, ".csv")))[!pixel %in% smp$pixel, .(pixel, river, x, y)]
+cat(sprintf("%d pixels to read (%s)\n", nrow(smp), if (nzchar(set_name)) set_name else "main sample"))
 pts <- st_as_sf(as.data.frame(smp), coords = c("x", "y"), crs = 32617, remove = FALSE)
 hull <- st_convex_hull(st_union(st_buffer(pts, 100)))
 rv_hull <- lapply(split(pts, pts$river), function(p) st_transform(st_convex_hull(st_union(p)), 4326))
@@ -79,7 +84,7 @@ for (ch in split(todo, ceiling(seq_along(todo) / 50))) {
   cat(sprintf("[%s] %d / %d cached; %d errors; %.1f min\n", format(Sys.time(), "%H:%M"), sum(file.exists(file.path(cache, paste0(sc$id, ".rds")))),
               nrow(sc), sum(bad), as.numeric(difftime(Sys.time(), t0, units = "mins"))))
 }
-if (length(errs)) { writeLines(errs, file.path(od, "bb_errors.txt")); cat(length(errs), "scene errors; rerun to retry\n") }
+if (length(errs)) { writeLines(errs, file.path(od, paste0("bb_errors", sfx, ".txt"))); cat(length(errs), "scene errors; rerun to retry\n") }
 if (!is.na(lim)) quit(save = "no")
 fs <- file.path(cache, paste0(sc$id, ".rds")); fs <- fs[file.exists(fs)]
 obs <- rbindlist(lapply(fs, readRDS), fill = TRUE)
@@ -87,5 +92,5 @@ for (bd in setdiff(bands, "qa_pixel")) set(obs, j = bd, value = as.integer(obs[[
 q <- as.integer(obs$qa_pixel)
 obs[, `:=`(clear = bitwAnd(q, 64L) > 0, water = bitwAnd(q, 128L) > 0,
            cloud = bitwAnd(q, 8L) > 0 | bitwAnd(q, 2L) > 0, shadow = bitwAnd(q, 16L) > 0, cirrus = bitwAnd(q, 4L) > 0)]
-saveRDS(obs, file.path(od, "bb_obs.rds"))
+saveRDS(obs, file.path(od, paste0("bb_obs", sfx, ".rds")))
 cat(sprintf("%d observations of %d pixels from %d scenes; clear %.0f%%\n", nrow(obs), uniqueN(obs$pixel), uniqueN(obs$id), 100 * mean(obs$clear)))

@@ -22,7 +22,7 @@
 ## <= CFF_BB_MAXHAND (default: 95th percentile at the transect pixels).
 ## Sample: per river and 1 km rkm bin, up to CFF_BB_PER_KM (default 40) floodplain-forest pixels at random
 ## (seed fixed). Outputs: data/bigbend/bb_candidates.csv (all candidates with attributes),
-## bb_sample.csv (the sample), bb_mask_check.csv (lost / included-water counts per rule and river),
+## bb_sample.csv (the sample), bb_sample_fitwidth.csv (sensitivity sample, below), bb_mask_check.csv (lost / included-water counts per rule and river),
 ## bb_transect_check.csv (attributes of the Light transect pixels).
 suppressPackageStartupMessages({ library(sf); library(terra); library(data.table); library(httr); library(jsonlite) })
 sf_use_s2(FALSE); set.seed(20261209)
@@ -124,3 +124,23 @@ el <- cand[eligible == TRUE][, km := floor(rkm_nhd)]
 smp <- el[, .SD[sample(.N, min(.N, per_km))], by = .(river, km)]
 fwrite(smp, file.path(od, "bb_sample.csv"))
 cat(sprintf("sample: %d pixels\n", nrow(smp))); print(smp[, .(n = .N, km_bins = uniqueN(km), rkm_max = max(rkm_nhd)), by = river])
+
+## ---- sensitivity sample: fitted width buffer instead of the pixel water record ----
+## W = a exp(b order), fitted to the mapped channel widths (log width ~ order over the stations with a mapped
+## channel); pixels within W/2 of the flowline are dropped, and the water record is ignored. Drawn per 1 km bin
+## as a random sample of that rule's eligible set, stratified by the water flag: the number of water-flagged
+## pixels is drawn binomially from their share of the bin, they are drawn new, and the rest of the bin's quota is
+## taken from the main sample's pixels that the rule still admits (topped up at random if too few), so only the
+## water-flagged pixels need fetching.
+stw <- stn[!is.na(width_m) & width_m > 0]; fw <- lm(log(width_m) ~ order, stw)
+cand[, w_fit := exp(coef(fw)[1] + coef(fw)[2] * order)][, drop_fit := dist_flowline_m < w_fit / 2]
+cat(sprintf("fitted width: W = %.3f exp(%.3f order)\n", exp(coef(fw)[1]), coef(fw)[2]))
+ef <- cand[forest & !drop_fit][, km := floor(rkm_nhd)]
+set.seed(20261212)
+sf2 <- ef[, { nw <- rbinom(1, min(.N, per_km), mean(water_record)); w <- .SD[water_record == TRUE]; d <- .SD[water_record == FALSE]
+  a <- w[sample(.N, min(.N, nw))]; m <- d[pixel %in% smp$pixel]; m <- m[sample(.N, min(.N, min(.N, per_km) - nrow(a)))]
+  rest <- min(.N, per_km) - nrow(a) - nrow(m); t <- d[!pixel %in% m$pixel]; t <- t[sample(.N, min(.N, max(0, rest)))]
+  rbind(a, m, t) }, by = .(river, km)]
+fwrite(sf2, file.path(od, "bb_sample_fitwidth.csv"))
+cat(sprintf("fitted-width sample: %d pixels, %d not in the main sample (%d water-flagged)\n", nrow(sf2), sum(!sf2$pixel %in% smp$pixel), sum(sf2$water_record)))
+print(sf2[, .(n = .N, new = sum(!pixel %in% smp$pixel), water_flagged = sum(water_record)), by = river])

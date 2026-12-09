@@ -3,7 +3,10 @@
 ##
 ##   Rscript R/landsat_rivers.R
 ## After R/build_bigbend_rivers.R, R/build_bigbend_sample.R and R/fetch_landsat_rivers.R. CFF_N_PERM (999).
-## CFF_BB_CLASS=strict keeps only LCMAP 1996 wetland-with-tree pixels (outputs get the suffix _strict, no figure).
+## Sensitivity runs (outputs get the suffix, no figure): CFF_BB_CLASS=strict keeps only LCMAP 1996 wetland-with-tree
+## pixels (_strict); CFF_BB_MASK=fitwidth uses the fitted-width sample (bb_sample_fitwidth.csv: pixels within W/2 =
+## 5.85 exp(0.404 order) / 2 of the flowline dropped, the pixel water record ignored; _fitwidth), reading
+## bb_obs.rds plus bb_obs_fitwidth.rds (CFF_BB_SET=fitwidth Rscript R/fetch_landsat_rivers.R).
 ##
 ## Screening and indices as R/landsat_composites.R (R/landsat_screen.R). Cross-sensor offsets are estimated per
 ## river (as test 2 needed per-transect offsets), with landsat_xcal() on that river's pixels.
@@ -26,11 +29,14 @@ suppressPackageStartupMessages({ library(data.table); library(ggplot2); library(
 source(file.path("R", "landsat_screen.R"))
 set.seed(20261210)
 nperm <- as.integer(Sys.getenv("CFF_N_PERM", "999")); strict <- Sys.getenv("CFF_BB_CLASS") == "strict"
-tag <- if (strict) "_strict" else ""
+fitw <- Sys.getenv("CFF_BB_MASK") == "fitwidth"
+tag <- paste0(if (strict) "_strict" else "", if (fitw) "_fitwidth" else "")
 od <- file.path("data", "bigbend"); fd <- file.path("cff_outputs", "landsat")
-smp <- fread(file.path(od, "bb_sample.csv"))
+smp <- fread(file.path(od, if (fitw) "bb_sample_fitwidth.csv" else "bb_sample.csv"))
 if (strict) smp <- smp[lc_pri == 6 & lc_sec == 4]
-obs <- readRDS(file.path(od, "bb_obs.rds"))[pixel %in% smp$pixel]
+obs <- readRDS(file.path(od, "bb_obs.rds"))
+if (fitw) obs <- rbind(obs, readRDS(file.path(od, "bb_obs_fitwidth.rds")), fill = TRUE)
+obs <- obs[pixel %in% smp$pixel]
 obs[, qa_pixel := as.integer(qa_pixel)]
 rv_lev <- c("Aucilla", "Econfina", "Fenholloway", "Steinhatchee", "Suwannee", "Waccasassa")   # west to east
 nb <- setdiff(rv_lev, "Suwannee")
@@ -116,7 +122,7 @@ zs <- zs[, .SD[pixels >= 0.3 * max(pixels)], by = .(river, zone)]
 fwrite(zs, file.path(od, paste0("bb_zone_series", tag, ".csv")))
 
 ## ---- figure (default run only) ----
-if (!strict) {
+if (tag == "") {
   cols <- c("0-10 km" = "#b2182b", "10-25 km" = "#ef8a62", "25-40 km" = "#4393c3")
   b1 <- bins[index == "ndmi" & response == "slope_1996_2017"][, river := factor(river, rv_lev)]
   ga <- ggplot(b1, aes(km + 0.5, slope)) + geom_hline(yintercept = 0, colour = "grey60") +
