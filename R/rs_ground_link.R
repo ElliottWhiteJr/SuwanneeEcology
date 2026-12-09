@@ -42,7 +42,7 @@
 ##       values along each line within its transect (keeps the spatial autocorrelation of both).
 ##   H2  Taxodium cells have non-negative EVI and NDMI trends: median Sen slope of cells with
 ##       Taxodium share >= 0.5 (transect-cluster bootstrap) and the within-transect slope on share.
-##   H3  leaf-on EVI and NDMI fall toward the coast (Spearman of transect means with river km) and
+##   H3  leaf-on EVI falls and NDMI rises toward the coast (Spearman of transect means with river km) and
 ##       their central tendency shifted lower (late - early quantiles of all leaf-on observations
 ##       in the belt cells, by transect; year-block bootstrap), more so toward the coast.
 ##   G   ground link: cell index change against observed basal-area change and mortality (MS, TK,
@@ -344,7 +344,8 @@ for (v in idx) {
       n = r$n, estimate = r$est, se = r$se, p_shift = r$p, p_shift_2sided = r$p2, p_lm = r$p_lm, note = "one-sided: higher slope with more Taxodium")
 }
 
-## H3: transect means vs river km, and the shift of the distribution
+## H3: transect means vs river km (EVI lower, NDMI higher toward the coast), and the shift of the distribution
+pred_level <- c(evi = "prediction: rho > 0 (EVI lower toward the coast)", ndmi = "prediction: rho < 0 (NDMI higher toward the coast)")
 spear <- function(x, y, B = 9999) { ok <- !is.na(x) & !is.na(y); x <- x[ok]; y <- y[ok]; r <- cor(x, y, method = "spearman")
   nul <- replicate(B, cor(x, sample(y), method = "spearman")); list(rho = r, p = (1 + sum(abs(nul) >= abs(r))) / (B + 1), n = length(x)) }
 tm <- ck[, c(.(cells = .N, rkm = rkm[1], proj_t = sum(ba_m2 * (1 + proj_change)) / sum(ba_m2) - 1,
@@ -372,10 +373,10 @@ for (v in idx) {
   for (p in c("early", "late")) {
     s <- spear(tm$rkm, tm[[paste0(v, "_on_", p)]])
     add(test = "H3_level", index = v, response = paste0("leaf-on mean, ", p, " (cell median)"), predictor = "rkm", adjust = "12 transects",
-        n = s$n, estimate = s$rho, se = NA, p_shift = NA, p_lm = s$p, note = "prediction: rho > 0 (lower toward the coast)")
+        n = s$n, estimate = s$rho, se = NA, p_shift = NA, p_lm = s$p, note = pred_level[[v]])
     s <- spear(tm$rkm, tm[[paste0(v, "_mean_", p)]])
     add(test = "H3_level", index = v, response = paste0("annual mean of seasonal curve, ", p), predictor = "rkm", adjust = "12 transects",
-        n = s$n, estimate = s$rho, se = NA, p_shift = NA, p_lm = s$p, note = "prediction: rho > 0")
+        n = s$n, estimate = s$rho, se = NA, p_shift = NA, p_lm = s$p, note = pred_level[[v]])
   }
   q <- tq[index == v]
   for (k in c("dq10", "dq50", "dq90")) {
