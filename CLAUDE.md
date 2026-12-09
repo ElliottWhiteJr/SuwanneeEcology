@@ -58,6 +58,14 @@ R/test_filter_sequence.R           sequential vs combined maxent filters; Figure
 R/build_full_hydro.R               river-stage inundation per tree at all 12 Light transects
 R/build_full_resurvey.R            theoretical 2017 resurvey of all 12 transects from the resurvey demography
 R/usda_trait_pca.R                 PCA and clustering of 13 USDA PLANTS tolerance / life-history variables
+R/species_demography.R             species x transect populations (>= 10 stems in 1996): rates, block bootstrap, block random-effect tests, grouping
+R/species_demography_figs.R        Figures D1-D7 (CFF_NOCAP=1: caption-free copies)
+R/build_range_maps.R               distance to the nearest non-coastal edge of Little's (1971-78) range maps
+R/build_fia_ranges.R               range position from FIA plots (FL, GA, AL, SC; 2012+): sampled absences, local share
+R/fia_range_figs.R                 Figures D8-D9 and the rarity / mortality tests with FIA classes
+R/build_range_table.R              species at or beyond a range limit (either source) with 1996 abundance
+tools/fetch_range_data.sh          downloads Little GeoJSON (wpetry/USTreeAtlas) and FIA DataMart tables into data/
+tools/little_species_map.csv       study species code -> Little map code
 tools/fetch_usda_characteristics.py  USDA PLANTS characteristics for all scored and Light species
 tools/digitize_transect_profiles.py  transect elevation profiles and marker tables from the USGS report PDF
 data/                              input CSVs (not committed; see data contract)
@@ -78,6 +86,11 @@ Rscript R/cff_tolerance_filter_workflow.R
 
 # Stop after a stage (A, 2-7) and save the results so far; no figures
 CFF_STOP_AFTER=5 CFF_SIMULATE=FALSE Rscript R/cff_tolerance_filter_workflow.R
+
+# Species demography and range position (after the full workflow and R/build_full_resurvey.R)
+tools/fetch_range_data.sh
+Rscript R/build_range_maps.R && Rscript R/species_demography.R && Rscript R/species_demography_figs.R
+Rscript R/build_fia_ranges.R && Rscript R/fia_range_figs.R && Rscript R/build_range_table.R
 ```
 
 - **Spatial unit:** with real data the workflow runs on the survey-marker blocks by default (`CFF_UNIT=block`; Upper 24, Middle 14, Lower 5, from `tree_geometry.csv` and `transect_blocks.csv`, unit area = block sampled area). `CFF_UNIT=segment` restores equal 30 m segments; simulated data always use segments. With blocks, Stage 7d reruns the composition tests on 20, 30 and 50 m segments.
