@@ -4,9 +4,10 @@
 ## Screening (R/landsat_screen.R, shared with R/rs_ground_link.R): QA clear, not water, cloud, cloud shadow, dilated cloud or
 ## cirrus; all six reflectances within 0-1; blue reflectance <= CFF_LS_MAXBLUE (default 0.10;
 ## haze and cloud edges the QA word misses, e.g. 1984-05-05 flagged clear with red 0.63).
-## Landsat 8/9 OLI is put on the TM/ETM+ scale with Roy et al. (2016) OLS coefficients
-## (OLI -> ETM+, as in LandTrendr); CFF_LS_HARMONISE=0 turns this off.
-## Indices: NDVI, NDMI (NIR, SWIR1), NBR (NIR, SWIR2) and tasseled-cap wetness (Crist 1985,
+## Cross-sensor calibration (landsat_xcal, CFF_LS_XCAL): by default every index is put on the
+## Landsat 7 scale with offsets estimated on these pixels, and Landsat 7 is dropped after 2016;
+## CFF_LS_XCAL=roy gives the Roy et al. (2016) OLI -> ETM+ harmonisation used in the first pass.
+## Indices: NDVI, NDMI (NIR, SWIR1), NBR (NIR, SWIR2), EVI and tasseled-cap wetness (Crist 1985,
 ## reflectance factors). Composites: per-pixel median of screened observations in a season:
 ## leaf-on May-September (Taxodium is deciduous) and leaf-off December-February (December
 ## counted with the following year). CFF_LS_MONTHS overrides the leaf-on months ("5,6,7,8,9").
@@ -32,12 +33,17 @@ tr <- fread(file.path("data", "light_transects.csv"))[, .(transect, name, reach,
 scr <- landsat_screened(obs, px); obs <- scr$obs; px <- scr$px
 cat(sprintf("observations: %d read, %d QA clear, %d after reflectance and haze screen (blue <= %.2f)\n",
             scr$counts[["read"]], scr$counts[["qa_clear"]], scr$counts[["kept"]], scr$counts[["maxblue"]]))
+xc <- landsat_xcal(obs); obs <- xc$obs
+cat(sprintf("cross-sensor calibration %s (Landsat 7 to %d): %d observations; offsets added (index, sensor):\n",
+            xc$offsets$mode[1], xc$offsets$l7_end[1], nrow(obs)))
+print(dcast(xc$offsets, index ~ platform, value.var = "offset"), digits = 3)
+fwrite(xc$offsets, file.path(out, "landsat_sensor_offsets.csv"))
 obs[, season := fifelse(month %in% on_m, "leaf_on", fifelse(month %in% off_m, "leaf_off", NA_character_))]
 obs <- obs[!is.na(season)]
 obs[season == "leaf_off" & month == 12L, year := year + 1L]
 
 ## ---- per-pixel annual composites ----
-cp <- obs[, .(n_obs = .N, ndvi = median(ndvi), ndmi = median(ndmi), nbr = median(nbr), tcw = median(tcw),
+cp <- obs[, .(n_obs = .N, ndvi = median(ndvi), ndmi = median(ndmi), nbr = median(nbr), evi = median(evi), tcw = median(tcw),
               sensors = paste(sort(unique(sub("landsat-", "L", platform))), collapse = "")), by = .(pixel, year, season)]
 cp <- merge(cp, px[, .(pixel, epsg, transect, section, dist_line_m, along_m, within30)], by = "pixel")
 ## Path/row 018/040 is delivered in UTM 16N, the others in 17N, and any scene covers one grid only.
@@ -49,7 +55,7 @@ fwrite(cp, file.path(out, "landsat_annual_pixel.csv"))
 
 zone <- function(d) rbind(d[within30 == TRUE][, zone := "within30"], d[within30 == FALSE][, zone := "30to90"], copy(d)[, zone := "all90"])
 ct <- zone(cp)[, .(pixels = .N, obs_per_pixel = median(n_obs), ndvi = median(ndvi), ndmi = median(ndmi), nbr = median(nbr),
-                   tcw = median(tcw)), by = .(transect, grid, epsg, year, season, zone)]
+                   evi = median(evi), tcw = median(tcw)), by = .(transect, grid, epsg, year, season, zone)]
 ct <- merge(ct, tr, by = "transect")
 ## a transect-year counts only if most of its pixels have a composite (partial scenes, SLC-off gaps)
 npx <- px[, .(n_pixels = .N, n_within30 = sum(within30)), by = .(transect, epsg)]
@@ -61,7 +67,7 @@ fwrite(ct, file.path(out, "landsat_annual_transect.csv"))
 ## ---- 1996-2017 leaf-on trend per pixel (Sen slope; >= 12 years with a composite) ----
 sen <- function(y, x) { k <- combn(length(x), 2); s <- (y[k[2, ]] - y[k[1, ]]) / (x[k[2, ]] - x[k[1, ]]); median(s) }
 pt <- cp[season == "leaf_on" & year >= t1 & year <= t2]
-pt <- pt[, if (.N >= 12) .(n_years = .N, slope_ndmi = sen(ndmi, year), slope_ndvi = sen(ndvi, year), slope_tcw = sen(tcw, year)),
+pt <- pt[, if (.N >= 12) .(n_years = .N, slope_ndmi = sen(ndmi, year), slope_ndvi = sen(ndvi, year), slope_evi = sen(evi, year), slope_tcw = sen(tcw, year)),
          by = .(pixel, grid, transect, section, dist_line_m, along_m, within30)]
 pt[, bin := paste(section, floor(along_m / 90))]   # 90 m along-line bins as bootstrap blocks
 bb <- function(d, v, B = 2000) {                    # median of pixel slopes, blocks resampled
@@ -71,8 +77,8 @@ bb <- function(d, v, B = 2000) {                    # median of pixel slopes, bl
 tt <- rbindlist(lapply(c("within30", "all90"), function(z) {
   d0 <- if (z == "within30") pt[within30 == TRUE] else pt
   rbindlist(lapply(split(d0, paste(d0$transect, d0$grid)), function(d) {
-    r <- lapply(c("slope_ndmi", "slope_ndvi", "slope_tcw"), function(v) bb(d, v))
-    data.table(transect = d$transect[1], grid = d$grid[1], zone = z, index = c("ndmi", "ndvi", "tcw"),
+    r <- lapply(c("slope_ndmi", "slope_ndvi", "slope_evi", "slope_tcw"), function(v) bb(d, v))
+    data.table(transect = d$transect[1], grid = d$grid[1], zone = z, index = c("ndmi", "ndvi", "evi", "tcw"),
                slope_per_decade = 10 * sapply(r, `[`, "est"), lo95 = 10 * sapply(r, `[`, "lo"), hi95 = 10 * sapply(r, `[`, "hi"),
                blocks = sapply(r, `[`, "blocks"), pixels = sapply(r, `[`, "pixels"), median_years = median(d$n_years)) })) }))
 tt <- merge(tt, tr, by = "transect"); setorder(tt, grid, zone, index, -rkm)

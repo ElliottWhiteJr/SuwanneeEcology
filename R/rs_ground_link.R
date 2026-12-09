@@ -21,14 +21,9 @@
 ## full_resurvey_species.csv applied to the cell's composition, so within a transect it varies
 ## only by composition). Resurvey (MS, TK, LK): observed basal-area change and stem mortality.
 ##
-## Cross-sensor calibration (CFF_RS_XCAL): the Roy et al. (2016) OLI -> ETM+ coefficients used in
-## R/landsat_composites.R over-correct NDMI on these forests (Landsat 8 minus Landsat 7 leaf-on
-## medians of the same pixel and year, 2013-2016: -0.030 harmonised, +0.015 native), and Landsat 7
-## drifts to earlier overpasses after 2016 (Landsat 8 minus 7 EVI +0.010 in 2013-16, +0.042 in
-## 2017-23). Default "local": native reflectance, Landsat 7 dropped after 2016 (CFF_RS_L7_END), and
-## each index put on the Landsat 7 scale with additive offsets estimated on the study pixels
-## themselves (median same-pixel, same-year leaf-on difference: Landsat 5 vs 7 1999-2011, 8 vs 7
-## 2013-2016, 9 vs 8 2021-2024, chained); "roy": the Roy harmonisation alone; "none".
+## Cross-sensor calibration: landsat_xcal() in R/landsat_screen.R (CFF_LS_XCAL; default "local":
+## Landsat 7 dropped after 2016 and each index put on the Landsat 7 scale with offsets estimated on
+## the whole 90 m sample, the same offsets as R/landsat_composites.R; "roy" as sensitivity run).
 ## Remote-sensing metrics per cell (screened as R/landsat_composites.R, R/landsat_screen.R):
 ##   - leaf-on (May-Sep) annual medians: Sen slope 1996-2017 (>= 12 years), early (1986-1997)
 ##     and late (2008-2019) means of the annual medians;
@@ -59,7 +54,7 @@ min_belt <- as.numeric(Sys.getenv("CFF_RS_MIN_BELT_M2", "60"))   # belt area a c
 n_perm <- as.integer(Sys.getenv("CFF_N_PERM", "999"))
 yr_env <- function(k, d) { v <- as.integer(strsplit(Sys.getenv(k, d), ":")[[1]]); v[1]:v[2] }
 early <- yr_env("CFF_RS_EARLY", "1986:1997"); late <- yr_env("CFF_RS_LATE", "2008:2019"); t1 <- 1996; t2 <- 2017
-xcal <- Sys.getenv("CFF_RS_XCAL", "local"); l7_end <- as.integer(Sys.getenv("CFF_RS_L7_END", if (xcal == "local") "2016" else "2100"))
+xcal <- Sys.getenv("CFF_LS_XCAL", "local"); l7_end <- as.integer(Sys.getenv("CFF_LS_L7_END", if (xcal == "local") "2016" else "2100"))
 tag <- Sys.getenv("CFF_RS_TAG", ""); sfx <- if (nzchar(tag)) paste0("_", tag) else ""
 cat(sprintf("periods early %d-%d, late %d-%d; cross-sensor calibration %s; Landsat 7 to %d; min belt %g m2\n",
             min(early), max(early), min(late), max(late), xcal, l7_end, min_belt))
@@ -202,26 +197,9 @@ setorder(cells, -rkm, pos)
 ## ---- Landsat observations in the cells ----
 obs <- readRDS(file.path(out, "landsat_obs.rds"))
 px <- fread(file.path(out, "landsat_pixels.csv"))
-obs <- obs[pixel %in% cells$pixel]
-Sys.setenv(CFF_LS_HARMONISE = if (xcal == "roy") "1" else "0")
-scr <- landsat_screened(obs, px[pixel %in% cells$pixel]); obs <- scr$obs; rm(scr)
-obs <- obs[!(platform == "landsat-7" & year > l7_end)]
-## index offsets between sensors (same pixel, same year, leaf-on medians)
-sensor_diff <- function(a, b, yrs, v) {
-  m <- obs[platform %in% c(a, b) & year %in% yrs & month %in% on_m, .(y = median(get(v))), by = .(pixel, year, platform)]
-  w <- dcast(m, pixel + year ~ platform, value.var = "y"); d <- w[[b]] - w[[a]]
-  list(diff = median(d, na.rm = TRUE), n = sum(!is.na(d)))
-}
-xc <- rbindlist(lapply(idx, function(v) {
-  d57 <- sensor_diff("landsat-5", "landsat-7", 1999:2011, v); d78 <- sensor_diff("landsat-7", "landsat-8", 2013:min(2016, l7_end), v)
-  d89 <- sensor_diff("landsat-8", "landsat-9", 2021:2024, v)
-  data.table(index = v, platform = c("landsat-5", "landsat-7", "landsat-8", "landsat-9"),
-             raw_diff_vs_prev = c(NA, d57$diff, d78$diff, d89$diff), pairs = c(NA, d57$n, d78$n, d89$n),
-             offset = c(d57$diff, 0, -d78$diff, -d78$diff - d89$diff))   # added to put each sensor on Landsat 7
-}))
-if (xcal != "local") xc[, offset := 0]
-cat("cross-sensor offsets (added to each index):\n"); print(xc)
-for (v in idx) obs[, (v) := get(v) + xc[index == v][match(obs$platform, platform), fifelse(is.na(offset), 0, offset)]]
+scr <- landsat_screened(obs, px); obs <- scr$obs; rm(scr)
+xc <- landsat_xcal(obs); obs <- xc$obs[pixel %in% cells$pixel]; xc <- xc$offsets
+cat("cross-sensor offsets (added to each index; estimated on the whole 90 m sample):\n"); print(xc[index %in% idx])
 miss <- setdiff(cells$pixel, unique(obs$pixel))
 cat(sprintf("cells: %d (%d with belt >= %g m2); %d observations kept; %d cells outside the 90 m sample\n",
             nrow(cells), sum(cells$belt_m2 >= min_belt), min_belt, nrow(obs), length(miss)))
