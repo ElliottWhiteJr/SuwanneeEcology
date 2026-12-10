@@ -148,17 +148,37 @@ fitm <- function(f, d) glmmTMB(f, family = binomial("cloglog"), data = d)
 m0 <- fitm(dead ~ species + transect + offset(lT) + (1 | block), tt)
 m1 <- fitm(dead ~ species * transect + offset(lT) + (1 | block), tt)
 mT <- fitm(dead ~ transect + offset(lT) + (1 | block), tt); mS <- fitm(dead ~ species + offset(lT) + (1 | block), tt)
-lrt <- function(a, b) { d <- 2 * (as.numeric(logLik(b)) - as.numeric(logLik(a))); df <- attr(logLik(b), "df") - attr(logLik(a), "df")
+## log-likelihood from the optimiser: glmmTMB reports NA for a boundary fit (Hessian not positive definite)
+lrt <- function(a, b) { d <- 2 * (a$fit$objective - b$fit$objective); df <- attr(logLik(b), "df") - attr(logLik(a), "df")
   c(chisq = d, df = df, p = pchisq(d, df, lower.tail = FALSE)) }
 mort_tests <- rbind(species_given_transect = lrt(mT, m0), transect_given_species = lrt(mS, m0), interaction = lrt(m0, m1))
 ts <- tt[tt$status == "survivor", ]; ts$g <- log(ts$dbh2 / ts$dbh1) / Tint[as.character(ts$transect)]
-fitg <- function(f) glmmTMB(f, data = ts, family = t_family())   # Student t errors: growth residuals are heavy-tailed
+## Student t errors: growth residuals are heavy-tailed. The t scale is log-linear in log DBH
+## (CFF_GROW_DISP=size, default; residual spread falls with tree size), fitted from the
+## constant-scale fit's estimates; "const" restores one scale. All four models share the structure.
+grow_disp <- Sys.getenv("CFF_GROW_DISP", "size"); stopifnot(grow_disp %in% c("size", "const"))
+ts$ld_c <- log(ts$dbh1) - mean(log(ts$dbh1))
+fitg <- function(f, psi0 = NULL, slope0 = 0, lrt_only = FALSE) {
+  m0 <- glmmTMB(f, data = ts, family = t_family(), start = if (!is.null(psi0)) list(psi = psi0))
+  if (grow_disp == "const") return(m0)
+  st <- list(beta = fixef(m0)$cond, theta = getME(m0, "theta"), psi = m0$fit$par[names(m0$fit$par) == "psi"],
+             betad = c(unname(fixef(m0)$disp), slope0))
+  ## models used only in likelihood-ratio tests may sit on a boundary (block SD -> 0, Hessian not positive definite)
+  ok <- function(m) !is.null(m) && m$fit$convergence == 0 && (lrt_only || isTRUE(m$sdr$pdHess))
+  m1 <- tryCatch(suppressWarnings(glmmTMB(f, data = ts, family = t_family(), dispformula = ~ ld_c, start = st)), error = function(e) NULL)
+  if (!ok(m1)) m1 <- tryCatch(suppressWarnings(glmmTMB(f, data = ts, family = t_family(), dispformula = ~ ld_c, start = st,
+    control = glmmTMBControl(optimizer = optim, optArgs = list(method = "BFGS", maxit = 1e4)))), error = function(e) NULL)
+  if (!ok(m1)) stop("size-dependent t scale failed for ", deparse(f), if (!is.null(m1)) sprintf(" (convergence %d, pdHess %s, block SD %.2g)", m1$fit$convergence, m1$sdr$pdHess, attr(VarCorr(m1)$cond$block, "stddev")))
+  m1 }
 g0 <- fitg(g ~ species + transect + (1 | block))
 ## the interaction design is rank-deficient (only Taxodium at Upper); from the default start the t fit fails, so start
 ## its degrees of freedom at the main-effects fit's
-g1 <- glmmTMB(g ~ species * transect + (1 | block), data = ts, family = t_family(), start = list(psi = log(family_params(g0))))
+g1 <- fitg(g ~ species * transect + (1 | block), psi0 = g0$fit$par[names(g0$fit$par) == "psi"])
 stopifnot(isTRUE(g1$sdr$pdHess))
-gT <- fitg(g ~ transect + (1 | block)); gS <- fitg(g ~ species + (1 | block))
+sl0 <- fixef(g0)$disp[["ld_c"]]   # the reduced models start their scale slope at the main-effects fit's
+gT <- fitg(g ~ transect + (1 | block), slope0 = sl0, lrt_only = TRUE); gS <- fitg(g ~ species + (1 | block), slope0 = sl0, lrt_only = TRUE)
+if (grow_disp == "size") { b <- summary(g0)$coefficients$disp["ld_c", ]
+  cat(sprintf("growth t scale ~ log DBH: %.3f per unit (SE %.3f)\n", b[1], b[2])) }
 grow_tests <- rbind(species_given_transect = lrt(gT, g0), transect_given_species = lrt(gS, g0), interaction = lrt(g0, g1))
 cat("tree-level mortality (", nrow(tt), "stems)\n"); print(round(mort_tests, 4)); cat("tree-level growth\n"); print(round(grow_tests, 4))
 ## all populations: same tests for every species with >= 5 stems somewhere (species x transect where both present)

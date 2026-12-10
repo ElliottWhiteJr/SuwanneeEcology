@@ -39,7 +39,8 @@
 ##  Inputs:  data/trees.csv, data/light_trees.csv, data/full_tree_hydro.csv,
 ##           data/traits.csv, data/light_transects.csv, data/species_clusters.csv
 ##  Outputs: data/full_resurvey_transects.csv, data/full_resurvey_species.csv,
-##           data/full_resurvey_models.csv, data/full_resurvey_loto.csv
+##           data/full_resurvey_models.csv, data/full_resurvey_loto.csv,
+##           cff_outputs/full_resurvey_sim.rds (survival draws per tree, for R/diversity_partition.R)
 ##  Run:     Rscript R/build_full_resurvey.R
 ## =============================================================================
 
@@ -74,7 +75,19 @@ cat(sprintf("Resurvey trees in the models: %d (%d dead); survivors with growth: 
             nrow(tr), sum(tr$dead), sum(!is.na(tr$g))))
 
 fit_m <- function(f, d) glmmTMB(f, family = binomial(link = "cloglog"), data = d)
-fit_g <- function(f, d) glmmTMB(f, data = d[!is.na(d$g), ], family = t_family())   # Student t errors: heavy-tailed growth
+## Student t errors: heavy-tailed growth. The t scale is log-linear in log DBH
+## (CFF_GROW_DISP=size, default; residual spread falls with tree size, DHARMa),
+## fitted from the constant-scale fit's estimates; "const" restores one scale, and
+## a size-scale fit that does not converge falls back to it.
+grow_disp <- Sys.getenv("CFF_GROW_DISP", "size"); stopifnot(grow_disp %in% c("size", "const"))
+fit_g <- function(f, d) { d <- d[!is.na(d$g), ]; m0 <- glmmTMB(f, data = d, family = t_family())
+  if (grow_disp == "const") return(m0)
+  st <- list(beta = fixef(m0)$cond, theta = getME(m0, "theta"), psi = m0$fit$par[names(m0$fit$par) == "psi"],
+             betad = c(unname(fixef(m0)$disp), 0))
+  m1 <- tryCatch(suppressWarnings(glmmTMB(f, data = d, family = t_family(), dispformula = ~ ld_c, start = st)), error = function(e) NULL)
+  if (!is.null(m1) && isTRUE(m1$sdr$pdHess) && m1$fit$convergence == 0) m1 else { message("size-dependent t scale failed; constant scale kept"); m0 } }
+## residual scale of each tree (constant, or exp(b0 + b1 ld_c))
+scale_of <- function(f, d) { b <- fixef(f)$disp; if (length(b) == 1) rep(exp(b[[1]]), nrow(d)) else exp(b[[1]] + b[["ld_c"]] * d$ld_c) }
 fm <- list(base = dead ~ ld_c + hp_c + (1 | species) + (1 | site) + offset(log(interval)),
            quad = dead ~ ld_c + hp_c + I(hp_c^2) + (1 | species) + (1 | site) + offset(log(interval)),
            tol  = dead ~ ld_c + hp_c + fl_c:hp_c + (1 | species) + (1 | site) + offset(log(interval)))
@@ -97,8 +110,10 @@ vc <- function(f) { v <- VarCorr(f)$cond; c(species = attr(v$species, "stddev")[
 mods <- rbind(coef_tab(M$fit, "mortality"), coef_tab(G$fit, "growth"),
               data.frame(model = c("mortality", "mortality", "growth", "growth", "growth"),
                          term = c("sd(species)", "sd(site)", "sd(species)", "sd(site)", "scale(residual, Student t)"),
-                         estimate = c(vc(M$fit), vc(G$fit), sigma(G$fit)), se = NA, p = NA),
-              data.frame(model = "growth", term = "df(residual, Student t)", estimate = unname(family_params(G$fit)), se = NA, p = NA))
+                         estimate = c(vc(M$fit), vc(G$fit), median(scale_of(G$fit, G$fit$frame))), se = NA, p = NA),
+              data.frame(model = "growth", term = "df(residual, Student t)", estimate = unname(exp(G$fit$fit$par[names(G$fit$fit$par) == "psi"])), se = NA, p = NA),
+              if (length(fixef(G$fit)$disp) > 1) { sd_ <- summary(G$fit)$coefficients$disp
+                data.frame(model = "growth", term = "log scale per unit ld_c (Student t)", estimate = sd_["ld_c", 1], se = sd_["ld_c", 2], p = sd_["ld_c", 4]) })
 print(transform(mods, estimate = signif(estimate, 3), se = signif(se, 3), p = signif(p, 3)), row.names = FALSE)
 
 ## ---- simulator ---------------------------------------------------------------------
@@ -125,13 +140,14 @@ simulate_fates <- function(Mf, Gf, d, T, nsim, keep_site = TRUE) {
   ## exp() turns into implausible trees and that dominate mean basal area; resampling keeps the observed tails only
   ## The residuals are of g, each tree's mean annual growth over its whole ~21-23 year interval, so they are added
   ## unscaled (they were once divided by sqrt(T), which made trees ~4.6 times too alike)
-  res_g <- residuals(Gf)
+  ## With a size-dependent scale the residuals are standardised by each fitting tree's scale and rescaled to the target tree's.
+  res_z <- residuals(Gf) / scale_of(Gf, Gf$frame); sc_d <- scale_of(Gf, d)
   alive <- matrix(FALSE, nrow(d), nsim); dbh2 <- matrix(NA_real_, nrow(d), nsim)
   for (s in seq_len(nsim)) {
     eta <- as.vector(Xm %*% bm[s, ]) + sp_m(d$species) + st_m(site_lv)
     p_dead <- 1 - exp(-exp(eta) * T)
     al <- runif(nrow(d)) > p_dead
-    gr <- as.vector(Xg %*% bg[s, ]) + sp_g(d$species) + st_g(site_lv) + sample(res_g, nrow(d), replace = TRUE)
+    gr <- as.vector(Xg %*% bg[s, ]) + sp_g(d$species) + st_g(site_lv) + sample(res_z, nrow(d), replace = TRUE) * sc_d
     alive[, s] <- al; dbh2[al, s] <- d$dbh[al] * exp(gr[al] * T)
   }
   list(alive = alive, dbh2 = dbh2)
@@ -143,7 +159,7 @@ bc <- function(a, b) { sp <- union(names(a), names(b)); a <- a[sp]; b <- b[sp]; 
 loto <- do.call(rbind, lapply(names(code), function(t) {
   dtr <- tr[tr$transect != t, ]; dts <- tr[tr$transect == t, ]
   Mf <- glmmTMB(formula(M$fit), family = binomial(link = "cloglog"), data = dtr)
-  Gf <- glmmTMB(formula(G$fit), data = dtr[!is.na(dtr$g), ], family = family(G$fit))
+  Gf <- fit_g(formula(G$fit), dtr)
   sim <- simulate_fates(Mf, Gf, dts, unique(dts$interval), 300, keep_site = FALSE)
   ba1 <- tapply(ba(dts$dbh1), dts$species, sum)
   obs2 <- tapply(ifelse(dts$dead == 1, 0, ba(dts$dbh2)), dts$species, sum)
@@ -231,3 +247,14 @@ print(data.frame(transect = summ$transect, rkm = summ$rkm, stems = summ$stems_19
                  riverine = sprintf("%.2f -> %.2f", summ$riverine_share_1996, summ$riverine_share_2017)), row.names = FALSE)
 cat("\nObserved at the resurveyed transects (survivors only):\n"); print(obs, digits = 3, row.names = FALSE)
 cat("\nWrote data/full_resurvey_transects.csv, full_resurvey_species.csv, full_resurvey_models.csv, full_resurvey_loto.csv\n")
+## ---- saved draws for R/diversity_partition.R (after every output above, so the random-number stream
+## for those is unchanged): each Light tree's survival in every draw, and a counterfactual without the
+## hydro-spatial term (every tree at the resurvey-mean hydroperiod, so hp and flood x hp drop out)
+lt0 <- lt; lt0$hp_c <- 0
+n_sim0 <- as.integer(Sys.getenv("CFF_N_SIM_NOHYDRO", "200"))
+sim0 <- simulate_fates(M$fit, G$fit, lt0, T_proj, n_sim0, keep_site = TRUE)
+saveRDS(list(trees = lt[, c("tree_id", "transect", "species", "hp", "dbh")], alive = sim$alive, alive_nohydro = sim0$alive,
+             T = T_proj, mortality_formula = deparse(formula(M$fit))),
+        file.path("cff_outputs", "full_resurvey_sim.rds"))
+cat(sprintf("Saved %d survival draws (and %d without the hydroperiod term) to cff_outputs/full_resurvey_sim.rds\n", ncol(sim$alive), n_sim0))
+

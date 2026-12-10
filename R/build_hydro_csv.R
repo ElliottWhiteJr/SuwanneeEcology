@@ -32,11 +32,13 @@
 ##  DATUMS. Water levels in Water.csv: 0 = soil surface at the well, negative =
 ##  below ground. Transect profiles: m NGVD29. Wilcox gage datum: -0.53 ft NGVD29
 ##  (USGS). Gopher River: USGS publishes no gage datum, so it is estimated:
-##  Cedar Key MSL (1983-2001) = -0.066 m NAVD88 (NOAA) = +0.174 m NGVD29 (taking
-##  NGVD29 = NAVD88 + 0.24 m here; CFF_CK_MSL_NGVD_CM overrides), and on low-flow
+##  Cedar Key MSL (1983-2001) = -0.066 m NAVD88 (NOAA) = +0.125 m NGVD29, taking
+##  NGVD29 = NAVD88 + 0.19 m: SRWMD's map of the NGVD29-NAVD88 difference puts the
+##  lower Suwannee stations at -7 to -8 inches, the shift where the profiles were
+##  surveyed (was 0.24 m, +0.174; CFF_CK_MSL_NGVD_CM overrides), and on low-flow
 ##  days (Wilcox Q in the lowest 10%) the daily mean river surface at Gopher River
 ##  is assumed level with Cedar Key. Gopher River datum = median(Cedar Key -
-##  Gopher River stage) on those days + 17.4 cm (CFF_GR_DATUM_CM overrides).
+##  Gopher River stage) on those days + 12.5 cm (CFF_GR_DATUM_CM overrides).
 ##
 ##  TRANSECT WATER LEVEL. For each day the water-surface elevation (WSE) is
 ##  interpolated linearly between the two wells and held flat beyond them;
@@ -101,7 +103,7 @@
 
 r_slr_cm_yr    <- as.numeric(Sys.getenv("CFF_SLR_CM_YR", "0.213"))  # local relative SLR,
 r_slr_se_cm_yr <- as.numeric(Sys.getenv("CFF_SLR_SE",    "0.018"))  # Cedar Key: 2.13 +/- 0.18 mm/yr
-ck_msl_ngvd_cm <- as.numeric(Sys.getenv("CFF_CK_MSL_NGVD_CM", "17.4"))
+ck_msl_ngvd_cm <- as.numeric(Sys.getenv("CFF_CK_MSL_NGVD_CM", "12.5"))
 gr_datum_cm    <- suppressWarnings(as.numeric(Sys.getenv("CFF_GR_DATUM_CM", NA)))
 mid_offset_cm  <- suppressWarnings(as.numeric(Sys.getenv("CFF_MIDDLE_OFFSET_CM", NA)))
 up_offset_cm   <- suppressWarnings(as.numeric(Sys.getenv("CFF_UPPER_OFFSET_CM", NA)))

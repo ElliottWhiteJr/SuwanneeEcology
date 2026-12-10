@@ -184,7 +184,7 @@ g5 <- ggplot(fs, aes(tx, spn)) + geom_tile(aes(fill = dba), colour = "white", li
        title = "Projected 1996–2017 net basal-area change by species (theoretical resurvey, not observation)") +
   th + theme(axis.text.y = element_text(face = "italic"), strip.text.y = element_text(angle = 0, hjust = 0, size = 8.5),
              panel.grid.major.y = element_blank(), legend.position = "right")
-g5 <- g5 + labs(caption = "From R/build_full_resurvey.R: mortality fitted on the resurvey trees (size, river-stage hydroperiod, flood score × hydroperiod, species and site random effects) and growth (size, hydroperiod and its square; Student t errors, residuals resampled),\nsimulated on Light's 1996 trees; no recruitment. \nGroups: Spearman correlation of each species' projected change with river km, |rho| ≥ 0.7 (species at ≥ 3 transects with ≥ 5 stems). Outlined tiles = transects also observed (Figure D1B).") +
+g5 <- g5 + labs(caption = "From R/build_full_resurvey.R: mortality fitted on the resurvey trees (size, river-stage hydroperiod, flood score × hydroperiod, species and site random effects) and growth (size and hydroperiod; Student t errors with a scale falling with size, residuals resampled),\nsimulated on Light's 1996 trees; no recruitment. \nGroups: Spearman correlation of each species' projected change with river km, |rho| ≥ 0.7 (species at ≥ 3 transects with ≥ 5 stems). Outlined tiles = transects also observed (Figure D1B).") +
   theme(plot.caption = element_text(family = FONT, size = 7.8, hjust = 0, colour = "grey20"))
 save(g5, "fD5_projected_12_transects.png", 11.5, 6.6)
 

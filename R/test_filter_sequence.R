@@ -52,10 +52,20 @@
 ##           data/filter_sequence_orders.csv (sequential fits, every order),
 ##           data/filter_sequence_gradient.csv (Spearman vs river km),
 ##           data/filter_sequence_gradient_jackknife.csv (the same, leaving out each species)
-##  Run:     Rscript R/test_filter_sequence.R   (CFF_N_PERM, default 999)
+##  Run:     Rscript R/test_filter_sequence.R   (CFF_N_PERM, default 999;
+##           CFF_FS_PRIOR=loto: leave-one-transect-out prior, outputs *_loto.csv)
 ## =============================================================================
 
 n_perm <- as.integer(Sys.getenv("CFF_N_PERM", "999"))
+## Prior: "pooled" (default; all communities of the set, the focal one included) or
+## "loto" (CFF_FS_PRIOR=loto: leave the focal transect out, both surveys at the
+## resurvey transects, the transect itself among Light's 12; outputs get "_loto")
+fs_prior <- Sys.getenv("CFF_FS_PRIOR", "pooled"); stopifnot(fs_prior %in% c("pooled", "loto"))
+sfx <- if (fs_prior == "loto") "_loto" else ""
+prior_for <- function(M, grp, i) {
+  q <- if (fs_prior == "loto") colSums(M[grp != grp[i], , drop = FALSE]) else colSums(M)
+  (q + 1e-6 * sum(q)) / sum(q + 1e-6 * sum(q))
+}
 set.seed(7)
 axes <- c("flood", "shade", "salinity")
 drawn <- c("flood", "shade", "salinity")
@@ -103,10 +113,9 @@ sequential <- function(pobs, Ts, prior, o) {
 analyse_set <- function(M, meta, Tr, set_name, coding) {
   P <- M / rowSums(M)
   Ts <- scale(Tr); colnames(Ts) <- axes
-  prior <- colSums(M); prior <- (prior + 1e-6 * sum(prior)) / sum(prior + 1e-6 * sum(prior))
   rows <- list(); ordrows <- list()
   for (i in seq_len(nrow(P))) {
-    pobs <- P[i, ]
+    pobs <- P[i, ]; prior <- prior_for(M, meta$transect, i)
     R <- subset_R(pobs, Ts, prior); phi <- shapley(R)
     full <- maxent_fit(colSums(pobs * Ts), Ts, prior)
     seqs <- lapply(orders, function(o) sequential(pobs, Ts, prior, o))
@@ -187,8 +196,8 @@ for (cd in names(codings)) {
   res[[cd]] <- rbind(a$main, b$main); ords[[cd]] <- rbind(a$orders, b$orders)
 }
 res <- do.call(rbind, res); ords <- do.call(rbind, ords); rownames(res) <- NULL
-write.csv(res, file.path("data", "filter_sequence.csv"), row.names = FALSE)
-write.csv(ords, file.path("data", "filter_sequence_orders.csv"), row.names = FALSE)
+write.csv(res, file.path("data", paste0("filter_sequence", sfx, ".csv")), row.names = FALSE)
+write.csv(ords, file.path("data", paste0("filter_sequence_orders", sfx, ".csv")), row.names = FALSE)
 
 ## ---- Figure 1B gradient across the 12 transects -----------------------------------
 spear_p <- function(x, y, n = 20000) {
@@ -205,7 +214,7 @@ grad <- do.call(rbind, lapply(names(codings), function(cd) {
 grad$prediction <- c(share_flood = "+ (upstream)", share_shade = "+ (upstream)", share_salinity = "- (coast)",
                      phi_salinity = "- (coast)", lambda_flood = "", lambda_shade = "", lambda_salinity = "- (coast)",
                      R_full = "", gap_drawn = "")[grad$statistic]
-write.csv(grad, file.path("data", "filter_sequence_gradient.csv"), row.names = FALSE)
+write.csv(grad, file.path("data", paste0("filter_sequence_gradient", sfx, ".csv")), row.names = FALSE)
 
 ## ---- Leave-one-species-out on the Figure 1B gradient --------------------------------
 ## Each scored species is removed from Light's 12 communities in turn (pool and
@@ -216,8 +225,7 @@ write.csv(grad, file.path("data", "filter_sequence_gradient.csv"), row.names = F
 grad_stats <- function(M, rkm, Tr) {
   keep <- rowSums(M) > 0; M <- M[keep, , drop = FALSE]; rkm <- rkm[keep]
   P <- M / rowSums(M); Ts <- scale(Tr); colnames(Ts) <- axes
-  prior <- colSums(M); prior <- (prior + 1e-6 * sum(prior)) / sum(prior + 1e-6 * sum(prior))
-  x <- t(sapply(seq_len(nrow(P)), function(i) {
+  x <- t(sapply(seq_len(nrow(P)), function(i) { prior <- prior_for(M, seq_len(nrow(M)), i)
     R <- subset_R(P[i, ], Ts, prior); phi <- shapley(R)
     f <- maxent_fit(colSums(P[i, ] * Ts), Ts, prior)
     c(setNames(phi / R[["123"]], paste0("share_", axes)), setNames(f$lambda, paste0("lambda_", axes)))
@@ -235,7 +243,7 @@ grad_jack <- do.call(rbind, c(list(data.frame(dropped = "(none)", ba_share = NA,
   })))
 for (v in names(g0)) grad_jack[[paste0("d_", v)]] <- grad_jack[[v]] - g0[[v]]
 grad_jack <- grad_jack[order(-abs(grad_jack$d_lambda_salinity)), ]; rownames(grad_jack) <- NULL
-write.csv(grad_jack, file.path("data", "filter_sequence_gradient_jackknife.csv"), row.names = FALSE)
+write.csv(grad_jack, file.path("data", paste0("filter_sequence_gradient_jackknife", sfx, ".csv")), row.names = FALSE)
 
 ## ---- report -----------------------------------------------------------------------
 for (cd in names(codings)) {

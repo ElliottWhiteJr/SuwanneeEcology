@@ -78,8 +78,12 @@ cat("\n[Stage 4a] Change in CWM SES, t2 minus t1, paired by segment:\n"); print(
 ##     constraints explain more of the observed abundances than the pool prior
 ##     alone, relative to shuffled traits? Traits are standardised so lambdas
 ##     are comparable across tolerances.
-##     Caution: the pooled prior includes the focal community. For a stricter
-##     test, rebuild the prior leaving out the focal transect.
+##     The pooled prior includes the focal community, so a second fit uses a
+##     leave-one-transect-out prior (both surveys of the other transects; species
+##     absent there get the small epsilon), the stricter test: the traits must then
+##     predict which species are abundant here without this transect's own
+##     abundances in the prior (results$maxent_loto). The random-number state is
+##     restored afterwards, so later stages are unchanged by it.
 maxent_fit <- function(cvec, Ts, prior) {
   obj <- function(l) { e <- as.vector(Ts %*% l); m <- max(e)
                        log(sum(prior * exp(e - m))) + m - sum(l * cvec) }
@@ -112,3 +116,15 @@ maxent_res <- do.call(rbind, lapply(seq_len(nrow(cm_tr$P)), function(i)
 results$maxent <- maxent_res
 cat("\n[Stage 4b] Maximum-entropy filter selectivities (lambda per SD of tolerance):\n")
 print(maxent_res, digits = 3, row.names = FALSE)
+rng_4b <- .Random.seed
+loto_prior <- function(t) { q <- colSums(cm_tr$M[as.character(cm_tr$meta$transect) != t, , drop = FALSE])
+  (q + 1e-6 * sum(q)) / sum(q + 1e-6 * sum(q)) }
+maxent_loto <- do.call(rbind, lapply(seq_len(nrow(cm_tr$P)), function(i) {
+  pr <- loto_prior(as.character(cm_tr$meta$transect[i]))
+  data.frame(cm_tr$meta[i, c("transect", "survey")], t(maxent_test(cm_tr$P[i, ], Ts, pr, n_perm_maxent)),
+             kl_prior = kl(cm_tr$P[i, ], pr), share_absent_elsewhere = sum(cm_tr$P[i, pr < 1e-5]))
+}))
+assign(".Random.seed", rng_4b, envir = globalenv())
+results$maxent_loto <- maxent_loto
+cat("\n[Stage 4b] Same, leave-one-transect-out prior (share_absent_elsewhere = abundance in species absent from the other transects):\n")
+print(maxent_loto, digits = 3, row.names = FALSE)

@@ -1,9 +1,12 @@
 ## =============================================================================
 ##  PCA OF USDA PLANTS ENVIRONMENTAL TOLERANCES AND LIFE HISTORY
 ## -----------------------------------------------------------------------------
-##  An independent, multi-trait check on the manuscript's species clustering
-##  (Stage 3d, three literature scores). Variables chosen by the author from the
-##  USDA PLANTS characteristics (tools/fetch_usda_characteristics.py):
+##  An independent check on the manuscript's species clustering (Stage 3d, three
+##  literature scores), from the USDA PLANTS characteristics
+##  (tools/fetch_usda_characteristics.py). By default (author's choice) only the
+##  three tolerances the filters use: Shade, Anaerobic (= flood) and Salinity
+##  tolerance. CFF_USDA_PCA_VARS=all restores the earlier 13 author-chosen
+##  variables (outputs then get "_all"):
 ##    stress:       Anaerobic, Shade, Salinity, Drought tolerance
 ##    soil:         CaCO3 tolerance, pH minimum, pH maximum,
 ##                  adapted to coarse / fine textured soils (medium dropped:
@@ -26,7 +29,7 @@
 ##  Inputs:  data/usda_characteristics.csv, data/traits.csv, data/species_clusters.csv
 ##  Outputs: data/usda_trait_matrix.csv, data/usda_pca_loadings.csv,
 ##           data/usda_pca_scores.csv, data/usda_pca_summary.csv
-##  Run:     Rscript R/usda_trait_pca.R
+##  Run:     Rscript R/usda_trait_pca.R   (CFF_USDA_PCA_VARS=all: 13 variables)
 ## =============================================================================
 
 set.seed(20261208)
@@ -46,6 +49,10 @@ vars <- list(
   lifespan  = list("Lifespan", c(Short = 1, Moderate = 2, Long = 3)),
   vigor     = list("Seedling Vigor", c(Low = 1, Medium = 2, High = 3)),
   log_height = list("Height, Mature (feet)", "log"))
+pca_vars <- Sys.getenv("CFF_USDA_PCA_VARS", "tolerance"); stopifnot(pca_vars %in% c("tolerance", "all"))
+if (pca_vars == "tolerance") vars <- vars[c("shade", "anaerobic", "salinity")]
+sfx <- if (pca_vars == "all") "_all" else ""
+outf <- function(n) file.path("data", paste0(n, sfx, ".csv"))
 sp <- sort(unique(u$species[u$characteristic == "Anaerobic Tolerance"]))
 X <- sapply(vars, function(v) {
   x <- u$value[u$characteristic == v[[1]]][match(sp, u$species[u$characteristic == v[[1]]])]
@@ -55,7 +62,7 @@ X <- sapply(vars, function(v) {
 rownames(X) <- sp
 stopifnot(!anyNA(X))
 X <- X[, apply(X, 2, sd) > 0, drop = FALSE]
-write.csv(data.frame(species = sp, X, check.names = FALSE), file.path("data", "usda_trait_matrix.csv"), row.names = FALSE)
+write.csv(data.frame(species = sp, X, check.names = FALSE), outf("usda_trait_matrix"), row.names = FALSE)
 cat(sprintf("%d species x %d variables\n", nrow(X), ncol(X)))
 
 pc <- prcomp(X, scale. = TRUE)
@@ -67,8 +74,8 @@ summ <- data.frame(pc = paste0("PC", seq_along(ve)), eigenvalue = round(pc$sdev^
                    var_explained = round(ve, 3), cumulative = round(cumsum(ve), 3),
                    parallel_95 = round(pa95, 3), retained_parallel = pc$sdev^2 > pa95)
 cat("\nVariance explained:\n"); print(head(summ, 6), row.names = FALSE)
-L <- pc$rotation; cat("\nLoadings (PC1-PC4):\n"); print(round(L[, 1:4], 2))
-write.csv(data.frame(variable = rownames(L), round(L, 4)), file.path("data", "usda_pca_loadings.csv"), row.names = FALSE)
+L <- pc$rotation; cat("\nLoadings:\n"); print(round(L[, 1:min(4, ncol(L))], 2))
+write.csv(data.frame(variable = rownames(L), round(L, 4)), outf("usda_pca_loadings"), row.names = FALSE)
 
 ## ---- clusters ---------------------------------------------------------------------
 clus <- function(Z, k = 3) {
@@ -121,11 +128,11 @@ cat("\nSpearman of PC scores with the manuscript scores:\n"); print(noquote(cor_
 sc <- data.frame(species = sp, round(pc$x[, 1:min(4, ncol(pc$x))], 4), usda_cluster_pc2 = cQ$cl, usda_cluster_pc = cA$cl,
                  usda_cluster_all = cB$cl, cluster_3score = c3$cl, cluster_published = pubc,
                  label_published = if (!is.null(pub)) pub$label[match(sp, pub$species)] else NA)
-write.csv(sc, file.path("data", "usda_pca_scores.csv"), row.names = FALSE)
+write.csv(sc, outf("usda_pca_scores"), row.names = FALSE)
 summ$note <- ""
 summ <- rbind(summ, data.frame(pc = cmp$partition, eigenvalue = NA, var_explained = cmp$between_share,
   cumulative = NA, parallel_95 = cmp$p_structure, retained_parallel = NA,
   note = sprintf("cluster: between share / p_structure; ARI published %s, 3-score %s; sizes %s",
                  cmp$ari_vs_published, cmp$ari_vs_3score, cmp$sizes)))
-write.csv(summ, file.path("data", "usda_pca_summary.csv"), row.names = FALSE)
-cat("\nWrote data/usda_trait_matrix.csv, usda_pca_loadings.csv, usda_pca_scores.csv, usda_pca_summary.csv\n")
+write.csv(summ, outf("usda_pca_summary"), row.names = FALSE)
+cat("\nWrote data/usda_trait_matrix", sfx, ".csv, usda_pca_loadings", sfx, ".csv, usda_pca_scores", sfx, ".csv, usda_pca_summary", sfx, ".csv\n", sep = "")

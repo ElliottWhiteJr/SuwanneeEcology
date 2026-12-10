@@ -16,16 +16,18 @@
 ##    TK         19.8  river daily HIGH at Turkey Island (Fowlers Bluff /
 ##                     Gopher River interpolation, R/build_hydro_csv.R)
 ##    LK          5.1  river daily HIGH at Lock: the Gopher River daily high
-##                     (datum + SLR as in R/build_hydro_csv.R) with no offset
-##                     (CFF_FULL_LK_OFFSET_CM, default 0). The Lower high-tide
-##                     offset (-11 cm, 15-min wells) describes the floodplain at
+##                     (datum + SLR as in R/build_hydro_csv.R) + 5 cm
+##                     (CFF_FULL_LK_OFFSET_CM, default 5). The Lower high-tide
+##                     offset (-6 cm, 15-min wells) describes the floodplain at
 ##                     the wells, not the channel, and is removed here. Checked
-##                     against Light et al. (2002) records below TK: App. III
-##                     visit-day daily highs at LK RMS 3.0 cm (-11 cm: 11.9),
-##                     river readings at LK (lower bounds on the daily high)
-##                     exceeded by at most 4 cm (-11 cm: 15), App. I median
-##                     daily high at SN/SH, Gopher River and Upper West Pass
-##                     gages RMS 3.3 cm (-11 cm: 6.2; -5 cm: 2.4).
+##                     against Light et al. (2002) records below TK, with the
+##                     Gopher River datum at -13.1 cm NGVD29: App. III visit-day
+##                     daily highs at LK RMS 2.9 cm (0 cm: 6.1, bias -5.4),
+##                     App. I median daily high at SN/SH, Gopher River and Upper
+##                     West Pass gages RMS 3.4 cm (0 cm: 2.4). The visit days are
+##                     the direct record at LK, so they decide. With the earlier
+##                     datum (-8.2 cm) the same channel level was the 0 cm
+##                     anchor (visit RMS 3.0, App. I 3.3).
 ##  Above Wilcox the daily mean is used (the reach is not tidal; Light et al.
 ##  put the tidal limit near rkm 50); below it the daily high, since tidal
 ##  inundation is what Light recorded as "inundated" in the tidal reach. Days
@@ -90,7 +92,7 @@ anch$TK <- hw$river_hi_m[hw$transect == "Middle"][match(days, hw$date[hw$transec
 ms <- read.csv(file.path("data", "hydro_model_summary.csv"))
 lk_fp_off <- ms$lk_hi_offset_cm[ms$transect == "Lower"]
 if (length(lk_fp_off) != 1 || is.na(lk_fp_off)) stop("no Lower lk_hi_offset_cm in hydro_model_summary.csv; rerun R/build_hydro_csv.R")
-lk_ch_off <- as.numeric(Sys.getenv("CFF_FULL_LK_OFFSET_CM", "0"))
+lk_ch_off <- as.numeric(Sys.getenv("CFF_FULL_LK_OFFSET_CM", "5"))
 anch$LK <- hw$river_hi_m[hw$transect == "Lower"][match(days, hw$date[hw$transect == "Lower"])] +
   (lk_ch_off - lk_fp_off) / 100
 cat(sprintf("LK anchor: Gopher River daily high %+.1f cm (floodplain offset %+.1f cm removed)\n", lk_ch_off, lk_fp_off))

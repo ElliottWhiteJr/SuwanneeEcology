@@ -70,13 +70,24 @@ merge_old <- function(new, file) { if (!nzchar(SEL) || !file.exists(file)) retur
 
 ## DHARMa re-evaluates the model frame from the original data, which the saved fits do not carry: refit each
 ## model on its own stored frame (offset columns renamed) and check the log-likelihood is unchanged
+## start values from a fitted model: Student t fits can falsely converge from the default start, so every
+## refit of a t model starts from the fitted model's estimates; every refit keeps its dispformula
+start_of <- function(m) { p <- m$fit$par; st <- list(beta = unname(fixef(m)$cond))
+  if (length(fixef(m)$disp)) st$betad <- unname(fixef(m)$disp)
+  if (length(getME(m, "theta"))) st$theta <- unname(getME(m, "theta"))
+  if (any(names(p) == "psi")) st$psi <- unname(p[names(p) == "psi"])
+  st }
+## bootstrap refits start from the fitted estimates only for Student t fits (false convergence); other families
+## start from the default, which converged more often for the recruitment counts (shade 88 vs 67 of 100 refits)
+boot_start <- function(m) if (family(m)$family == "t") start_of(m) else NULL
 refit_frame <- function(m) {
   d <- m$frame; f <- formula(m); oc <- grep("^offset\\(", names(d))
   for (k in seq_along(oc)) { on <- paste0("off_", k); tl <- names(d)[oc[k]]
     f <- as.formula(sub(tl, paste0("offset(", on, ")"), deparse1(f), fixed = TRUE)); names(d)[oc[k]] <- on }
   attr(d, "terms") <- NULL
-  m2 <- glmmTMB(f, data = d, family = family(m), REML = isTRUE(m$modelInfo$REML))
-  stopifnot(abs(as.numeric(logLik(m2)) - as.numeric(logLik(m))) < 1e-4)
+  m2 <- glmmTMB(f, data = d, family = family(m), dispformula = m$modelInfo$allForm$dispformula,
+                REML = isTRUE(m$modelInfo$REML), start = start_of(m))
+  stopifnot(abs(m2$fit$objective - m$fit$objective) < 1e-4)
   list(fit = m2, data = d) }
 ## a fit without a positive-definite Hessian (logLik NA) has no valid likelihood: report it, do not diagnose it
 skipped <- list()
@@ -124,7 +135,7 @@ sim_y <- function(m, nsim) {
   if (family(m)$family != "t") return(simulate(m, nsim = nsim))
   bars <- vapply(lme4::findbars(formula(m)), deparse1, "")
   stopifnot(all(grepl("^1 \\| ", bars)))
-  mu <- predict(m, re.form = NA); sg <- predict(m, type = "disp"); df <- unname(family_params(m)); vc <- VarCorr(m)$cond
+  mu <- predict(m, re.form = NA); sg <- predict(m, type = "disp"); df <- unname(exp(m$fit$par[names(m$fit$par) == "psi"])); vc <- VarCorr(m)$cond   # family_params() fails with a dispformula (glmmTMB 1.1.8)
   as.data.frame(lapply(seq_len(nsim), function(k) { e <- mu
     for (g in names(vc)) { lv <- factor(m$frame[[g]]); e <- e + rnorm(nlevels(lv), 0, attr(vc[[g]], "stddev")[[1]])[as.integer(lv)] }
     e + sg * rt(length(mu), df) }), col.names = paste0("sim_", seq_len(nsim))) }
@@ -145,7 +156,8 @@ for (nm in names(M)) {
   obs_b <- quiet(all_tests(sim_res(m, n = NSIM_B, seed = 20261209), m, x))
   set.seed(20261209); ysim <- sim_y(m, nsim = B); y <- names(fr)[1]
   pb <- sapply(seq_len(B), function(b) { d2 <- fr; d2[[y]] <- ysim[[b]]
-    m2 <- tryCatch(quiet(glmmTMB(formula(m), data = d2, family = family(m), REML = isTRUE(m$modelInfo$REML))), error = function(e) NULL)
+    m2 <- tryCatch(quiet(glmmTMB(formula(m), data = d2, family = family(m), dispformula = m$modelInfo$allForm$dispformula,
+                                  REML = isTRUE(m$modelInfo$REML), start = boot_start(m))), error = function(e) NULL)   # keeps a size-dependent scale
     if (is.null(m2) || !isTRUE(m2$sdr$pdHess)) return(rep(NA_real_, nrow(obs_b)))
     tb <- quiet(all_tests(sim_res(m2, n = NSIM_B), m2, x)); tb$p[match(paste(obs_b$level, obs_b$test), paste(tb$level, tb$test))] })
   pb <- matrix(pb, nrow = nrow(obs_b)); boot_all[[nm]] <- pb; nb <- rowSums(!is.na(pb))

@@ -9,23 +9,47 @@
 ## tolerance x transect interactions are the filter selectivities along the
 ## continuum, estimated with replication from individual trees.
 ## =============================================================================
-add_crowding <- function(tr, r) {
+add_crowding <- function(tr, r, edge = CROWD_EDGE) {
   ## Summed t1 basal area of neighbours within r metres. Trees sit at their
   ## distance along the line, laterally at +/-2.5 m by side (the survey records
   ## side, not offset). This term absorbs autogenic self-thinning, so that
   ## post-logging stand development is not credited to the tolerance terms.
-  ## Trees near transect ends have truncated neighbourhoods; if that matters,
-  ## add distance-to-end as a covariate or drop trees within r of the ends.
   ## Side is not recorded on every transect; where it is missing, trees are
   ## placed on the centre line (along-line distance only).
+  ## Edge correction (edge = "area", default; CFF_CROWD_EDGE=none switches it
+  ## off): only trees inside the sampled belt were recorded, so a tree near an
+  ## end of the sampled stretch, or where the belt is narrow or one-sided, has
+  ## part of its neighbourhood unsampled. The summed basal area is divided by
+  ## the share of the r-disc that lies inside the sampled belt (area-based
+  ## correction; Haase 1995), from a 0.25 m point grid. Real data use the belt
+  ## table in R/geometry_defs.R (stretches, widths, both sides or west only,
+  ## sampled start); simulated data a belt of belt_width_m centred on the line.
   tr$y <- ifelse(is.na(tr$side), 0, ifelse(tr$side == "E", 2.5, -2.5))
-  tr$crowd_ba <- NA_real_
+  tr$crowd_ba <- tr$crowd_ba_raw <- tr$crowd_frac <- NA_real_
+  g <- seq(-r + 0.125, r - 0.125, by = 0.25); D <- expand.grid(dx = g, dy = g); D <- D[D$dx^2 + D$dy^2 <= r^2, ]
+  inside <- function(t, x, y) {
+    if (exists("belt") && !SIMULATE) {
+      k <- belt[belt$transect == t, ]; x0 <- geom$sampled_from_m[geom$transect == t]
+      j <- findInterval(x, c(k$from_m, max(k$to_m)), rightmost.closed = TRUE)
+      ok <- j >= 1 & j <= nrow(k) & x >= x0
+      jj <- pmax(1, pmin(nrow(k), j)); w <- k$width_m[jj]
+      lo <- ifelse(k$sides[jj] == "both", -w / 2, -w); hi <- ifelse(k$sides[jj] == "both", w / 2, 0)
+      ok & y >= lo & y <= hi
+    } else {
+      L <- transects$length_m[transects$transect == t]; w <- transects$belt_width_m[transects$transect == t]
+      x >= 0 & x <= L & abs(y) <= w / 2
+    }
+  }
   for (t in lev) {
     i <- which(tr$transect == t & tr$status %in% c("survivor", "dead") & !is.na(tr$dist_m))
     if (length(i) < 2) next
     W <- as.matrix(dist(cbind(tr$dist_m[i], tr$y[i]))) <= r
     diag(W) <- FALSE
-    tr$crowd_ba[i] <- as.vector(W %*% tr$ba1[i])
+    raw <- as.vector(W %*% tr$ba1[i])
+    fr <- if (edge == "area") vapply(i, function(m)
+      mean(inside(t, tr$dist_m[m] + D$dx, tr$y[m] + D$dy)), 0) else rep(1, length(i))
+    tr$crowd_ba_raw[i] <- raw; tr$crowd_frac[i] <- fr
+    tr$crowd_ba[i] <- raw / pmax(fr, 0.05)
   }
   tr
 }
@@ -76,6 +100,14 @@ filter_slopes <- function(m, vars = c("shade_c", "flood_c", "sal_c")) {
 }
 
 tr_main <- add_crowding(tr_main, crowd_radius_m)
+if (CROWD_EDGE == "area") {
+  cf <- tr_main[!is.na(tr_main$crowd_frac), ]
+  results$crowd_edge <- do.call(rbind, lapply(lev, function(t) { x <- cf[cf$transect == t, ]
+    data.frame(transect = t, trees = nrow(x), frac_median = median(x$crowd_frac), frac_min = min(x$crowd_frac),
+               share_below_0.5 = mean(x$crowd_frac < 0.5), r_raw_corrected = cor(x$crowd_ba_raw, x$crowd_ba)) }))
+  cat("\n[Stage 5] Crowding edge correction: sampled share of each tree's", crowd_radius_m, "m neighbourhood\n")
+  print(results$crowd_edge, digits = 3, row.names = FALSE)
+}
 dm <- make_mort_data(tr_main, dat$traits, pool)
 m_mort <- fit_mort(dm)
 mort_slopes <- filter_slopes(m_mort)
@@ -104,8 +136,39 @@ dg <- dm |> filter(dead == 0) |>
   mutate(rgr = log(dbh2_g / dbh1) / interval_yr) |> filter(is.finite(rgr))
 ## Student t errors: growth residuals are heavy-tailed (DHARMa; t fits better by ~70-120 AIC units).
 ## glmmTMB 1.1.8's simulate() does not support the t family (it returns the data); see R/dharma_diagnostics.R.
-m_grow <- glmmTMB(rgr ~ (shade_c + flood_c + sal_c) * transect + log_dbh_c + crowd_s +
-                    (1 | species) + (1 | segment_id), family = t_family(), data = dg)
+## Size-dependent scale (GROW_DISP = "size", default; CFF_GROW_DISP=const): the
+## residual spread falls with tree size (DHARMa: misfit within size fifths), so the
+## t scale is log-linear in log DBH (dispformula ~ log_dbh_c). It is fitted from the
+## constant-scale fit's estimates; from the default start the hydroperiod model
+## does not converge. If the size-scale fit fails, the constant-scale fit is kept.
+grow_disp_log <- list()
+fit_ok <- function(m) !is.null(m) && isTRUE(m$sdr$pdHess) && m$fit$convergence == 0
+fit_grow <- function(f, d, lab) {
+  ## constant-scale t fit: from the default start, from log df = 1 (df ~2.7, near the fitted ~2.3; from
+  ## the default start the fit can falsely converge at a far worse likelihood), and from a Gaussian fit's
+  ## estimates; the converged fit with the higher likelihood is kept
+  mg <- glmmTMB(f, family = gaussian(), data = d)
+  tf <- function(st) tryCatch(suppressWarnings(glmmTMB(f, family = t_family(), data = d, start = st)), error = function(e) NULL)
+  c0 <- list(tf(NULL), tf(list(psi = 1)),
+             tf(list(beta = fixef(mg)$cond, theta = getME(mg, "theta"), betad = unname(fixef(mg)$disp), psi = 1)))
+  c0 <- Filter(fit_ok, c0)
+  if (!length(c0)) stop("Stage 5: no converged Student t growth fit for ", lab)
+  m0 <- c0[[which.min(sapply(c0, function(m) m$fit$objective))]]
+  if (GROW_DISP == "const") return(m0)
+  st <- list(beta = fixef(m0)$cond, theta = getME(m0, "theta"),
+             psi = m0$fit$par[names(m0$fit$par) == "psi"], betad = c(unname(fixef(m0)$disp), 0))
+  m1 <- tryCatch(suppressWarnings(glmmTMB(f, dispformula = ~ log_dbh_c, family = t_family(), data = d, start = st)),
+                 error = function(e) NULL)
+  ok <- fit_ok(m1)
+  cd <- if (ok) summary(m1)$coefficients$disp else NULL
+  grow_disp_log[[lab]] <<- data.frame(model = lab, converged = ok, dAIC_size_vs_const = if (ok) AIC(m1) - AIC(m0) else NA,
+    scale_log_dbh = if (ok) cd["log_dbh_c", 1] else NA, scale_log_dbh_se = if (ok) cd["log_dbh_c", 2] else NA,
+    used = if (ok) "size" else "const")
+  if (!ok) cat("[Stage 5] size-dependent t scale did not converge for", lab, "; constant scale kept\n")
+  if (ok) m1 else m0
+}
+m_grow <- fit_grow(rgr ~ (shade_c + flood_c + sal_c) * transect + log_dbh_c + crowd_s +
+                    (1 | species) + (1 | segment_id), dg, "growth")
 grow_slopes <- filter_slopes(m_grow)
 results$m_grow <- m_grow; results$grow_slopes <- grow_slopes
 cat("\n[Stage 5b] Growth: RGR slope per tolerance unit (positive = tolerant species grow faster):\n")
@@ -127,8 +190,8 @@ if (UNIT == "block") {
     offset(log(interval_yr)) + (1 | species) + (1 | segment_id)
   m_mort_hp <- glmmTMB(f_mort_hp, family = binomial(link = "cloglog"), data = dm[!is.na(dm$hp_c), ])
   dg$hp_c <- dg$block_hp_gs - hp_mean
-  m_grow_hp <- glmmTMB(rgr ~ transect + (shade_c + sal_c) * transect + flood_c * hp_c + log_dbh_c + crowd_s +
-                         (1 | species) + (1 | segment_id), family = t_family(), data = dg[!is.na(dg$hp_c), ])
+  m_grow_hp <- fit_grow(rgr ~ transect + (shade_c + sal_c) * transect + flood_c * hp_c + log_dbh_c + crowd_s +
+                         (1 | species) + (1 | segment_id), dg[!is.na(dg$hp_c), ], "growth_hp")
   hp_terms <- function(m, what) {
     cf <- summary(m)$coefficients$cond
     k <- c("hp_c", "flood_c", "flood_c:hp_c")
@@ -144,6 +207,11 @@ if (UNIT == "block") {
       "         Range by transect:", paste(names(hp_rng), hp_rng, collapse = "; "), "\n",
       "         Prediction: flood_c:hp_c < 0 for mortality, > 0 for growth.\n")
   print(hp_tab, digits = 3, row.names = FALSE)
+}
+if (length(grow_disp_log)) {
+  results$grow_scale <- do.call(rbind, grow_disp_log)
+  cat("\n[Stage 5b/5d] Growth t scale ~ log DBH (log scale per unit log DBH; negative = larger trees vary less):\n")
+  print(results$grow_scale, digits = 3, row.names = FALSE)
 }
 
 ## 5c. Ingrowth (recruits). Counts of recruits per species per segment, for

@@ -31,6 +31,11 @@ stopifnot(UNIT %in% c("block", "segment"), !(SIMULATE && UNIT == "block"))
 ## Belt width is per transect (see `transects` below): Turkey Island (Middle)
 ## was sampled on the west side only, 5 m wide.
 crowd_radius_m   <- 5      # neighbourhood radius for the crowding covariate
+CROWD_EDGE <- Sys.getenv("CFF_CROWD_EDGE", "area")   # "area": crowding divided by the sampled share of the neighbourhood; "none"
+stopifnot(CROWD_EDGE %in% c("area", "none"))
+GROW_DISP <- Sys.getenv("CFF_GROW_DISP", "size")   # growth t scale: "size" (~ log DBH) or "const"
+stopifnot(GROW_DISP %in% c("size", "const"))
+if (!SIMULATE) source(file.path("R", "geometry_defs.R"))   # belt table for the crowding edge correction
 hydro_window_yr  <- 6      # equal-length windows before t1 and before t2
 include_multistem <- FALSE # main analysis follows the manuscript (excluded)
 

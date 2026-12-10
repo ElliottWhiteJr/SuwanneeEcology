@@ -107,7 +107,7 @@ cat(sprintf("\n[Stage 2c] River salinity model R2 = %.2f; %.1f%% of hindcast day
             summary(m_river)$r.squared,
             100 * mean(g$logQ30 < cal_rng[1] | g$logQ30 > cal_rng[2], na.rm = TRUE)))
 ## NOTE: residuals are autocorrelated, so lm() standard errors are too small.
-## Use the model for prediction only; for inference, block-bootstrap by year.
+## Inference comes from the year-block bootstrap below (after the trend tests).
 
 ## West Pass at Suwannee (rkm ~5, ~0.7 km from the Lower transect) recorded
 ## salinity in 1995-2000, the years around the original survey, which the
@@ -181,6 +181,42 @@ sal_trends <- sal_annual |>
   group_by(index) |>
   summarise(as.data.frame(t(mk_sen(value, year))), .groups = "drop")
 results$salinity_trends <- sal_trends
+
+## Year-block bootstrap of the bridge models. Daily residuals are autocorrelated,
+## so whole calibration years are resampled with replacement (n_boot_iv draws),
+## each refit hindcasts 1990-2018, and the draws give 95% intervals for the
+## coefficients, the Sen slope of the annual index and the between-survey
+## (1996 to 2016) minus pre-t1 (1990-1995) mean. The well regressions span
+## < 2 years, too few for year blocks, so they resample 30-day blocks instead
+## (marked in `block`). The Lower reservoir hindcast is not a regression and is
+## not bootstrapped here. The random-number state is restored afterwards.
+rng_2c <- .Random.seed
+sen1 <- function(y, x) { k <- !is.na(y); y <- y[k]; x <- x[k]; ij <- combn(length(y), 2)
+  median((y[ij[2, ]] - y[ij[1, ]]) / (x[ij[2, ]] - x[ij[1, ]])) }
+g_year <- as.integer(format(g$date, "%Y"))
+index_stats <- function(pred) { a <- tapply(pred, g_year, mean, na.rm = TRUE); yr <- as.integer(names(a))
+  c(sen_per_yr = sen1(as.numeric(a), yr), between_minus_pre_t1 = mean(a[yr >= 1996 & yr <= 2016]) - mean(a[yr <= 1995])) }
+boot_bridge <- function(f, d, back, unit, label) {
+  d <- d[complete.cases(d[, all.vars(f)]), ]
+  blk <- if (unit == "year") as.integer(format(d$date, "%Y")) else as.integer(d$date - min(d$date)) %/% 30
+  ub <- unique(blk); idx <- split(seq_len(nrow(d)), blk)
+  one <- function(dd) { m <- lm(f, data = dd); c(coef(m)[-1], index_stats(back(predict(m, newdata = g)))) }
+  est <- one(d)
+  B <- t(replicate(n_boot_iv, one(d[unlist(idx[as.character(sample(ub, length(ub), replace = TRUE))]), ])))
+  data.frame(model = label, block = unit, n_blocks = length(ub), statistic = names(est), estimate = unname(est),
+             lo95 = apply(B, 2, quantile, 0.025, na.rm = TRUE), hi95 = apply(B, 2, quantile, 0.975, na.rm = TRUE),
+             share_above_0 = colMeans(B > 0, na.rm = TRUE), row.names = NULL)
+}
+bb <- list(boot_bridge(log(sal_gr_ppt + 0.01) ~ logQ30 + sl_cm, g, function(x) exp(x) - 0.01, "year", "river_gopher"))
+if (exists("m_river_wp")) bb[[2]] <- boot_bridge(log(sal_wp_ppt + 0.01) ~ logQ30 + sl_cm, g, function(x) exp(x) - 0.01, "year", "river_west_pass")
+for (t in names(gw_models)) {
+  w <- merge(dat$wells[dat$wells$transect == t, ], g[, c("date", "logQ30", "sl_cm")], by = "date")
+  bb[[length(bb) + 1]] <- boot_bridge(sal_ppt ~ logQ30 + sl_cm, w, identity, "30-day", paste0("gw_regression_", t))
+}
+assign(".Random.seed", rng_2c, envir = globalenv())
+results$salinity_bridge_boot <- do.call(rbind, bb)
+cat("\n[Stage 2c] Salinity bridge models, block bootstrap (", n_boot_iv, " draws; river models by calendar year):\n", sep = "")
+print(results$salinity_bridge_boot, digits = 3, row.names = FALSE)
 cat("\n[Stage 2b-c] Trend tests (Mann-Kendall with pre-whitening; Sen slope per year):\n")
 print(as.data.frame(bind_rows(flood_trends |> rename(series = metric),
                               sal_trends |> mutate(transect = "river/gw") |> rename(series = index))),
