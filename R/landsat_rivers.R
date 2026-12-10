@@ -140,9 +140,11 @@ if (tag == "") {
     theme_classic(8) + theme(strip.background = element_blank(), strip.text = element_text(face = "bold"), legend.position = "top")
   g3 <- res[reach == "0-40"][, river := factor(river, c(rv_lev, "neighbours (mean)"))][, response := factor(response, resp,
     c("Trend 1996-2017", "Trend 1996-2012 (decline phase)", "Trend 2013-2024 (recovery)"))]
-  gc <- ggplot(g3, aes(rho, river)) + geom_vline(xintercept = 0, linetype = 2, colour = "grey50") +
-    geom_errorbarh(aes(xmin = null_lo, xmax = null_hi), height = 0.3, colour = "grey65") +
-    geom_point(aes(colour = index), size = 2, position = position_dodge(width = 0.5)) +
+  g3[, yy := as.numeric(river) + fifelse(index == "ndmi", 0.17, -0.17)]
+  gc <- ggplot(g3, aes(rho, yy)) + geom_vline(xintercept = 0, linetype = 2, colour = "grey50") +
+    geom_errorbarh(aes(xmin = null_lo, xmax = null_hi), height = 0.15, colour = "grey65") +
+    geom_point(aes(colour = index), size = 2) +
+    scale_y_continuous(breaks = seq_along(levels(g3$river)), labels = levels(g3$river), expand = expansion(add = 0.4)) +
     scale_colour_manual(values = c(ndmi = "#2b6a99", evi = "#8c510a"), name = NULL) + facet_wrap(~ response, nrow = 1) +
     labs(x = "Spearman of 1 km bin slope with river km, 0-40 km (positive: more decline toward the mouth; grey: 95% of 5 km block-permutation null)", y = NULL,
          title = "c  Along-river gradient per river") + theme_classic(8) + theme(strip.background = element_blank(), legend.position = "top")
