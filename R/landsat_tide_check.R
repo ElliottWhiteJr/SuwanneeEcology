@@ -14,9 +14,9 @@
 ## from the nearest high water, position within the cycle (h - low) / (high - low) with high and low the extremes
 ## within +-7 h, and near_high = within CFF_TIDE_WINDOW_H hours of high water. The default 2 h is about the half
 ## of each cycle when the Lower floodplain is flooded at the wells (7.1 h a day over two tides, R/build_well_15min.R).
-## Big Bend river scenes (R/fetch_landsat_rivers.R) carry no time in bb_scenes.csv: their overpass is taken from
-## the same platform's scenes in landsat_scenes.csv (nearest date on the same path; the 018 path from the 017 time
-## plus the median 018 - 017 difference), and the Cedar Key tide is a proxy away from the Suwannee.
+## Big Bend river scenes (R/fetch_landsat_rivers.R) carry no time in bb_scenes.csv: their overpass times are read from
+## the Planetary Computer STAC records (cached in data/bigbend/bb_scene_times.csv), with an estimate from the same
+## platform's scenes in landsat_scenes.csv as the fallback; the Cedar Key tide is a proxy away from the Suwannee.
 ## Tests:
 ##  T1 overpass sampling: share of leaf-on scenes near high tide by sensor and period.
 ##  T2 scene effect: per transect and scene, the median over pixels (within 90 m; Sentinel-2 cells within 90 m)
@@ -95,6 +95,25 @@ bb_sc[, sec := mapply(function(pl, pa, dd) { s <- tod[platform == pl & path == p
   if (!nrow(s)) { s <- tod[platform == pl & path == 17]; add <- (pa - 17) * d18 }
   s$sec[which.min(abs(as.numeric(s$date - dd)))] + add }, platform, path, date)]
 bb_sc[, datetime := as.POSIXct(as.numeric(as.POSIXct(date)) + sec, origin = "1970-01-01", tz = "UTC")]
+## exact overpass times from the Planetary Computer STAC record (cached); the estimate above is the fallback
+bt_file <- file.path(bd, "bb_scene_times.csv")
+if (!file.exists(bt_file)) try({
+  suppressPackageStartupMessages({ library(httr); library(jsonlite) })
+  ids <- bb_sc$id; got <- list()
+  for (ch in split(ids, ceiling(seq_along(ids) / 200))) {
+    r <- RETRY("POST", "https://planetarycomputer.microsoft.com/api/stac/v1/search", encode = "json", times = 5, pause_base = 2, timeout(180),
+               body = list(collections = list("landsat-c2-l2"), ids = as.list(ch), limit = 1000))
+    stop_for_status(r); d <- fromJSON(content(r, "text", encoding = "UTF-8"), simplifyVector = FALSE)
+    got <- c(got, lapply(d$features, function(f) data.table(id = f$id, stac_datetime = f$properties$datetime))) }
+  fwrite(rbindlist(got), bt_file) })
+if (file.exists(bt_file)) {
+  bt <- fread(bt_file, colClasses = list(character = "stac_datetime"))
+  bt[, stac_t := as.POSIXct(sub("Z$", "", stac_datetime), format = "%Y-%m-%dT%H:%M:%OS", tz = "UTC")]
+  k <- match(bb_sc$id, bt$id); est <- copy(bb_sc$datetime)
+  bb_sc[!is.na(k), datetime := bt$stac_t[k[!is.na(k)]]]
+  cat(sprintf("river scenes: %d of %d with STAC overpass times; estimate minus STAC median %.1f min (max %.1f)\n", sum(!is.na(k)), nrow(bb_sc),
+              median(as.numeric(est - bb_sc$datetime, units = "mins")[!is.na(k)]), max(abs(as.numeric(est - bb_sc$datetime, units = "mins")[!is.na(k)]))))
+}
 bb_sc <- cbind(bb_sc, tide_at(bb_sc$datetime)); fwrite(bb_sc, file.path(bd, "bb_scene_tides.csv"))
 cat(sprintf("path 018 overpass is %.1f min after 017 (same platform, within 40 days)\n", d18 / 60))
 

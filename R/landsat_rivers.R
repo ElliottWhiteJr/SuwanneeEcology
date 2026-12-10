@@ -9,6 +9,8 @@
 ## bb_obs.rds plus bb_obs_fitwidth.rds (CFF_BB_SET=fitwidth Rscript R/fetch_landsat_rivers.R). CFF_BB_MASK=ccap uses the
 ## C-CAP sample (bb_sample_ccap.csv: NOAA C-CAP 1996 palustrine forested or scrub/shrub wetland, 13/14, instead of
 ## the LCMAP classes; _ccap; bb_obs_ccap.rds from CFF_BB_SET=ccap) and also draws its figure (fL9_bigbend_rivers_ccap.png).
+## CFF_BB_TIDE=drop leaves out the scenes within 2 h of high water at Cedar Key (bb_scene_tides.csv from
+## R/landsat_tide_check.R; _notide, combinable with the other options; no figure).
 ##
 ## Screening and indices as R/landsat_composites.R (R/landsat_screen.R). Cross-sensor offsets are estimated per
 ## river (as test 2 needed per-transect offsets), with landsat_xcal() on that river's pixels.
@@ -32,13 +34,19 @@ source(file.path("R", "landsat_screen.R"))
 set.seed(20261210)
 nperm <- as.integer(Sys.getenv("CFF_N_PERM", "999")); strict <- Sys.getenv("CFF_BB_CLASS") == "strict"
 mask <- Sys.getenv("CFF_BB_MASK"); stopifnot(mask %in% c("", "fitwidth", "ccap"))
-tag <- paste0(if (strict) "_strict" else "", if (nzchar(mask)) paste0("_", mask) else "")
+tide <- Sys.getenv("CFF_BB_TIDE"); stopifnot(tide %in% c("", "drop"))
+tag <- paste0(if (strict) "_strict" else "", if (nzchar(mask)) paste0("_", mask) else "", if (tide == "drop") "_notide" else "")
 od <- file.path("data", "bigbend"); fd <- file.path("cff_outputs", "landsat")
 smp <- fread(file.path(od, paste0("bb_sample", if (nzchar(mask)) paste0("_", mask) else "", ".csv")))
 if (strict) smp <- smp[lc_pri == 6 & lc_sec == 4]
 obs <- readRDS(file.path(od, "bb_obs.rds"))
 if (nzchar(mask)) obs <- rbind(obs, readRDS(file.path(od, paste0("bb_obs_", mask, ".rds"))), fill = TRUE)
 obs <- obs[pixel %in% smp$pixel]
+if (tide == "drop") {   # scenes within 2 h of high water (R/landsat_tide_check.R) left out
+  st <- fread(file.path(od, "bb_scene_tides.csv")); hi <- st[near_high == TRUE, id]
+  cat(sprintf("tide: %d of %d scenes near high water dropped (%d observations)\n", length(hi), nrow(st), sum(obs$id %in% hi)))
+  obs <- obs[!id %in% hi]
+}
 obs[, qa_pixel := as.integer(qa_pixel)]
 rv_lev <- c("Aucilla", "Econfina", "Fenholloway", "Steinhatchee", "Suwannee", "Waccasassa")   # west to east
 nb <- setdiff(rv_lev, "Suwannee")

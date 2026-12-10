@@ -3,7 +3,7 @@
 ##
 ##   Rscript R/landsat_pixel_model.R
 ## After R/landsat_composites.R and R/landsat_rivers.R. CFF_N_PERM (default 199), CFF_N_BOOT (499);
-## CFF_BB_MASK (as R/landsat_rivers.R: "", ccap) picks which river-sample trends part B reads; CFF_PM_PARTS=B runs
+## CFF_BB_MASK (as R/landsat_rivers.R: "", ccap) and CFF_BB_TIDE (drop: _notide) pick which river-sample trends part B reads; CFF_PM_PARTS=B runs
 ## part B only.
 ##
 ## Part A, the 12 Light transects. Every leaf-on annual composite of every primary-grid pixel within 90 m of a
@@ -36,7 +36,7 @@
 suppressPackageStartupMessages({ library(data.table); library(lmerTest); library(nlme); library(ggplot2); library(patchwork) })
 set.seed(20261211)
 nperm <- as.integer(Sys.getenv("CFF_N_PERM", "199")); nboot <- as.integer(Sys.getenv("CFF_N_BOOT", "499"))
-mask <- Sys.getenv("CFF_BB_MASK"); tag <- if (nzchar(mask)) paste0("_", mask) else ""
+mask <- Sys.getenv("CFF_BB_MASK"); tag <- paste0(if (nzchar(mask)) paste0("_", mask) else "", if (Sys.getenv("CFF_BB_TIDE") == "drop") "_notide" else "")
 parts <- Sys.getenv("CFF_PM_PARTS", "AB")      # "B": the river-sample part only (e.g. for CFF_BB_MASK=ccap)
 ctl <- lmerControl(calc.derivs = FALSE)
 ld <- file.path("data", "landsat"); fd <- file.path("cff_outputs", "landsat")
