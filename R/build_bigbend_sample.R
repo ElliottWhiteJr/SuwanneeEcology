@@ -144,3 +144,37 @@ sf2 <- ef[, { nw <- rbinom(1, min(.N, per_km), mean(water_record)); w <- .SD[wat
 fwrite(sf2, file.path(od, "bb_sample_fitwidth.csv"))
 cat(sprintf("fitted-width sample: %d pixels, %d not in the main sample (%d water-flagged)\n", nrow(sf2), sum(!sf2$pixel %in% smp$pixel), sum(sf2$water_record)))
 print(sf2[, .(n = .N, new = sum(!pixel %in% smp$pixel), water_flagged = sum(water_record)), by = river])
+
+## ---- sensitivity sample: NOAA C-CAP 1996 palustrine forested (13) and scrub/shrub (14) wetland as forest ----
+## C-CAP 1996 (30 m, CONUS Albers) read from coast.noaa.gov and cached in data/bigbend/aux/ccap_1996.tif.
+## Forest = C-CAP 13 or 14 and <= maxhand above the channel; water = JRC occurrence > CFF_BB_MAXWATER or C-CAP
+## water (21-23); LCMAP is not used. Drawn per 1 km bin like the fitted-width sample: the quota is the bin's
+## min(eligible, per_km); the number of pixels outside the LCMAP-eligible set is drawn hypergeometrically and
+## drawn new; the rest are taken from the main sample's pixels that are C-CAP eligible (a random sample of the
+## overlap), topped up at random from the overlap if too few.
+ccap_f <- file.path(ax, "ccap_1996.tif")
+if (!file.exists(ccap_f)) {
+  cr <- rast("/vsicurl/https://coast.noaa.gov/htdata/raster1/landcover/bulkdownload/30m_lc/conus_1996_ccap_landcover_20200311.tif")
+  writeRaster(crop(cr, project(ext(bb_ll[c(1, 3, 2, 4)]), "EPSG:4326", crs(cr)), snap = "out"), ccap_f, datatype = "INT1U", overwrite = TRUE) }
+ccap <- rast(ccap_f)
+cand[, ccap := ext_at(ccap, x, y)]
+lp[, ccap := ext_at(ccap, x, y)]
+cat("Light transect pixels (within 30 m), C-CAP 1996 class:\n"); print(lp[, .N, by = ccap][order(-N)])
+cat(sprintf("height above channel at C-CAP 13/14 transect pixels: 95th percentile %.2f m (limit kept at %.2f m)\n",
+            quantile(lp[ccap %in% 13:14, hand_m], 0.95, na.rm = TRUE), maxhand))
+cand[, water_ccap := jrc_occ > maxw | ccap %in% 21:23]
+cand[, elig_ccap := ccap %in% 13:14 & !is.na(hand_m) & hand_m <= maxhand & !water_ccap]
+cat("C-CAP eligible pixels by river (and overlap with the LCMAP-eligible set):\n")
+print(cand[, .(lcmap = sum(eligible), ccap = sum(elig_ccap), both = sum(eligible & elig_ccap), ccap_only = sum(elig_ccap & !eligible),
+               ccap14 = sum(elig_ccap & ccap == 14)), by = river])
+ec <- cand[elig_ccap == TRUE][, km := floor(rkm_nhd)]
+set.seed(20261213)
+sc3 <- ec[, { q <- min(.N, per_km); A <- .SD[eligible == TRUE]; B <- .SD[eligible == FALSE]
+  nb <- rhyper(1, nrow(B), nrow(A), q); b <- B[sample(.N, nb)]
+  m <- A[pixel %in% smp$pixel]; m <- m[sample(.N, min(.N, q - nb))]
+  t <- A[!pixel %in% m$pixel]; t <- t[sample(.N, min(.N, q - nb - nrow(m)))]
+  rbind(b, m, t) }, by = .(river, km)]
+fwrite(sc3, file.path(od, "bb_sample_ccap.csv"))
+cat(sprintf("C-CAP sample: %d pixels, %d not in the main sample (%d C-CAP 14)\n", nrow(sc3), sum(!sc3$pixel %in% smp$pixel), sum(sc3$ccap == 14)))
+print(sc3[, .(n = .N, new = sum(!pixel %in% smp$pixel), ccap14 = sum(ccap == 14), km_bins = uniqueN(km)), by = river])
+fwrite(lp, file.path(od, "bb_transect_check.csv"))

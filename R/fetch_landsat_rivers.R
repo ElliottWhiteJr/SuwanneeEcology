@@ -10,7 +10,8 @@
 ## CFF_LS_LIMIT (read at most this many new scenes; testing).
 ## Output: data/bigbend/bb_scenes.csv, bb_obs.rds (pixel, river, scene, date, platform, DN, QA bits).
 ## CFF_BB_SET=fitwidth reads only the pixels of bb_sample_fitwidth.csv that are not in bb_sample.csv (cache
-## scenes_fitwidth/, output bb_obs_fitwidth.rds); R/landsat_rivers.R combines the two.
+## scenes_fitwidth/, output bb_obs_fitwidth.rds); R/landsat_rivers.R combines the two. CFF_BB_SET=ccap does the same
+## for bb_sample_ccap.csv (C-CAP 1996 forest classes; scenes_ccap/, bb_obs_ccap.rds).
 suppressPackageStartupMessages({ library(sf); library(terra); library(jsonlite); library(httr); library(data.table) })
 sf_use_s2(FALSE)
 start <- Sys.getenv("CFF_LS_START", "1984-01-01"); end <- Sys.getenv("CFF_LS_END", "2024-12-31")

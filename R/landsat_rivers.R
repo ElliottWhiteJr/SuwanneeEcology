@@ -6,7 +6,9 @@
 ## Sensitivity runs (outputs get the suffix, no figure): CFF_BB_CLASS=strict keeps only LCMAP 1996 wetland-with-tree
 ## pixels (_strict); CFF_BB_MASK=fitwidth uses the fitted-width sample (bb_sample_fitwidth.csv: pixels within W/2 =
 ## 5.85 exp(0.404 order) / 2 of the flowline dropped, the pixel water record ignored; _fitwidth), reading
-## bb_obs.rds plus bb_obs_fitwidth.rds (CFF_BB_SET=fitwidth Rscript R/fetch_landsat_rivers.R).
+## bb_obs.rds plus bb_obs_fitwidth.rds (CFF_BB_SET=fitwidth Rscript R/fetch_landsat_rivers.R). CFF_BB_MASK=ccap uses the
+## C-CAP sample (bb_sample_ccap.csv: NOAA C-CAP 1996 palustrine forested or scrub/shrub wetland, 13/14, instead of
+## the LCMAP classes; _ccap; bb_obs_ccap.rds from CFF_BB_SET=ccap) and also draws its figure (fL9_bigbend_rivers_ccap.png).
 ##
 ## Screening and indices as R/landsat_composites.R (R/landsat_screen.R). Cross-sensor offsets are estimated per
 ## river (as test 2 needed per-transect offsets), with landsat_xcal() on that river's pixels.
@@ -29,13 +31,13 @@ suppressPackageStartupMessages({ library(data.table); library(ggplot2); library(
 source(file.path("R", "landsat_screen.R"))
 set.seed(20261210)
 nperm <- as.integer(Sys.getenv("CFF_N_PERM", "999")); strict <- Sys.getenv("CFF_BB_CLASS") == "strict"
-fitw <- Sys.getenv("CFF_BB_MASK") == "fitwidth"
-tag <- paste0(if (strict) "_strict" else "", if (fitw) "_fitwidth" else "")
+mask <- Sys.getenv("CFF_BB_MASK"); stopifnot(mask %in% c("", "fitwidth", "ccap"))
+tag <- paste0(if (strict) "_strict" else "", if (nzchar(mask)) paste0("_", mask) else "")
 od <- file.path("data", "bigbend"); fd <- file.path("cff_outputs", "landsat")
-smp <- fread(file.path(od, if (fitw) "bb_sample_fitwidth.csv" else "bb_sample.csv"))
+smp <- fread(file.path(od, paste0("bb_sample", if (nzchar(mask)) paste0("_", mask) else "", ".csv")))
 if (strict) smp <- smp[lc_pri == 6 & lc_sec == 4]
 obs <- readRDS(file.path(od, "bb_obs.rds"))
-if (fitw) obs <- rbind(obs, readRDS(file.path(od, "bb_obs_fitwidth.rds")), fill = TRUE)
+if (nzchar(mask)) obs <- rbind(obs, readRDS(file.path(od, paste0("bb_obs_", mask, ".rds"))), fill = TRUE)
 obs <- obs[pixel %in% smp$pixel]
 obs[, qa_pixel := as.integer(qa_pixel)]
 rv_lev <- c("Aucilla", "Econfina", "Fenholloway", "Steinhatchee", "Suwannee", "Waccasassa")   # west to east
@@ -121,8 +123,9 @@ zs <- an[!is.na(zone), .(ndmi = median(anom_ndmi, na.rm = TRUE), evi = median(an
 zs <- zs[, .SD[pixels >= 0.3 * max(pixels)], by = .(river, zone)]
 fwrite(zs, file.path(od, paste0("bb_zone_series", tag, ".csv")))
 
-## ---- figure (default run only) ----
-if (tag == "") {
+## ---- figure (default and C-CAP runs) ----
+if (tag %in% c("", "_ccap")) {
+  cls_lab <- if (tag == "") "LCMAP 1996 wetland" else "C-CAP 1996 palustrine forested / scrub-shrub wetland"
   cols <- c("0-10 km" = "#b2182b", "10-25 km" = "#ef8a62", "25-40 km" = "#4393c3")
   b1 <- bins[index == "ndmi" & response == "slope_1996_2017"][, river := factor(river, rv_lev)]
   ga <- ggplot(b1, aes(km + 0.5, slope)) + geom_hline(yintercept = 0, colour = "grey60") +
@@ -130,7 +133,7 @@ if (tag == "") {
     geom_point(size = 0.8, colour = "#2b6a99", alpha = 0.7) + geom_smooth(method = "loess", formula = y ~ x, span = 0.5, se = FALSE, colour = "#8c510a", linewidth = 0.6) +
     facet_wrap(~ river, nrow = 1, scales = "free_x") +
     labs(x = "River km from the mouth (NHDPlus HR)", y = "NDMI trend 1996-2017\n(per decade, 1 km bin median)",
-         title = "a  Along-river canopy trend in floodplain-forest pixels (LCMAP 1996 wetland, <= 2.9 m above the channel)") +
+         title = paste0("a  Along-river canopy trend in floodplain-forest pixels (", cls_lab, ", <= 2.9 m above the channel)")) +
     theme_classic(8) + theme(strip.background = element_blank(), strip.text = element_text(face = "bold"))
   z1 <- zs[, river := factor(river, rv_lev)]
   gb <- ggplot(z1, aes(year, ndmi, colour = zone)) + geom_hline(yintercept = 0, colour = "grey70") +
@@ -148,6 +151,6 @@ if (tag == "") {
     scale_colour_manual(values = c(ndmi = "#2b6a99", evi = "#8c510a"), name = NULL) + facet_wrap(~ response, nrow = 1) +
     labs(x = "Spearman of 1 km bin slope with river km, 0-40 km (positive: more decline toward the mouth; grey: 95% of 5 km block-permutation null)", y = NULL,
          title = "c  Along-river gradient per river") + theme_classic(8) + theme(strip.background = element_blank(), legend.position = "top")
-  ggsave(file.path(fd, "fL9_bigbend_rivers.png"), ga / gb / gc + plot_layout(heights = c(1, 1, 1.2)), width = 12, height = 10, dpi = 200)
-  cat("wrote", file.path(fd, "fL9_bigbend_rivers.png"), "\n")
+  ggsave(file.path(fd, paste0("fL9_bigbend_rivers", tag, ".png")), ga / gb / gc + plot_layout(heights = c(1, 1, 1.2)), width = 12, height = 10, dpi = 200)
+  cat("wrote", file.path(fd, paste0("fL9_bigbend_rivers", tag, ".png")), "\n")
 }

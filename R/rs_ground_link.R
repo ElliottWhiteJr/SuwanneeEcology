@@ -182,6 +182,24 @@ rt[, `:=`(ba1 = pi * (dbh1 / 200)^2, ba2 = fifelse(status == "survivor", pi * (d
 gr <- rt[, .(n_t1 = .N, ba_t1 = sum(ba1), ba_t2 = sum(ba2), mortality = mean(status == "dead"),
              tax_share_t1 = sum(ba1[species == "taxdis"]) / sum(ba1)), by = .(transect = site, cx, cy)]
 gr[, obs_change := ba_t2 / ba_t1 - 1]
+## ---- the same belts and trees on the Sentinel-2 10 m grid (edges on multiples of 10 m), for R/sentinel2_check.R ----
+s2c <- function(v) floor(v / 10) * 10 + 5
+belt10 <- function(b, set) rbindlist(lapply(seq_len(nrow(b)), function(i) {
+  r <- b[i]; g <- geo[[paste(r$transect, r$section)]]
+  d <- seq(r$from + 0.25, r$to - 0.25, by = 0.5); o <- seq(r$inner + 0.25, r$outer - 0.25, by = 0.5); a <- along(g, d)
+  sg <- if (r$side %in% c("L", "R")) rep(if (r$side == "L") 1 else -1, length(d)) else side_sign(a, rep(r$side, length(d)))
+  pts <- CJ(k = seq_along(d), o = o)
+  data.table(transect = r$transect, section = r$section, x = s2c(a$x[pts$k] + sg[pts$k] * a$nx[pts$k] * pts$o), y = s2c(a$y[pts$k] + sg[pts$k] * a$ny[pts$k] * pts$o), d = d[pts$k]) }))[
+  , .(belt_m2 = .N * 0.25, d_mid = mean(d), set = set), by = .(transect, section, x, y)]
+xy <- function(t, s, d, side, offset) { g <- geo[[paste(t, s)]]; a <- along(g, d)
+  sg <- numeric(length(d)); has <- !is.na(side) & side != ""; if (any(has)) sg[has] <- side_sign(lapply(a, `[`, has), side[has])
+  list(x = a$x + sg * a$nx * offset, y = a$y + sg * a$ny * offset) }
+if (sfx == "") {
+  fwrite(rbind(belt10(belt_light, "light"), belt10(belt_survey, "survey")), file.path(out, "rs_belt_s2cells.csv"))
+  t10 <- rbind(lt[, c(list(set = "light", tree_id = tree_id, species = code, dist_m = dist_m, ba1 = ba_m2, ba2 = NA_real_, status = "live1996"), xy(.BY$transect, .BY$lewis_segment, dist_m, tolower(side), offset)), by = .(transect, lewis_segment)][, lewis_segment := NULL],
+               rt[, c(list(set = "survey", tree_id = tree_id, species = species, dist_m = dist_m, ba1 = ba1, ba2 = ba2, status = status), xy(.BY$transect, "", dist_m, side2, offset)), by = .(transect = site)])
+  t10[, `:=`(s2x = s2c(x), s2y = s2c(y))]
+  fwrite(t10, file.path(out, "rs_trees_s2cells.csv")) }
 crs <- cr[, .(belt_survey_m2 = sum(belt_m2)), by = .(transect, cx, cy)]
 cells <- merge(cells, merge(crs, gr, by = c("transect", "cx", "cy"), all = TRUE), by = c("transect", "cx", "cy"), all = TRUE)
 cells[is.na(belt_m2), belt_m2 := 0]
