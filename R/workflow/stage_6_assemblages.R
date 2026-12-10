@@ -119,6 +119,69 @@ results$neg_control <- neg_control
 cat("\n[Stage 6e] Negative control: CWM shift at Lower minus Upper (prediction for salinity: > 0, Upper ~ 0):\n")
 print(neg_control, digits = 3, row.names = FALSE)
 
+## 6e, per well (blocks, real data). Upper's two wells differ: MS1 (238 m)
+##     matches the Manatee Spring vent, MS2 (970 m) is ~2.6 times it, neither
+##     with a tidal signal (R/test_manatee_springs.R). Each Upper block is
+##     assigned to its nearer well along the line, and the control is repeated
+##     with each half of Upper: if the Upper shift sits on the MS2 side, the
+##     two-well control mixes a fresh and a more mineralised half. Also the
+##     Spearman of the block shift with position along Upper (toward MS2),
+##     against a circular shift of the blocks. The random-number state is
+##     restored afterwards, so 6f and Stage 7 are unchanged by this block.
+wp_file <- file.path(data_dir, "well_positions.csv")
+if (UNIT == "block" && !SIMULATE && file.exists(wp_file)) {
+  rng_6e <- .Random.seed
+  wp  <- read.csv(wp_file, stringsAsFactors = FALSE)
+  wp  <- wp[wp$transect == "Upper" & wp$well %in% c("MS1", "MS2"), ]
+  blk6 <- read.csv(file.path(data_dir, "transect_blocks.csv"), stringsAsFactors = FALSE)
+  blk6 <- blk6[blk6$transect == "Upper", ]
+  wd  <- dat$wells[dat$wells$transect == "Upper", ]
+  sal_med <- c(MS1 = if ("well_a_ppt" %in% names(wd)) median(wd$well_a_ppt, na.rm = TRUE) else NA,
+               MS2 = if ("well_b_ppt" %in% names(wd)) median(wd$well_b_ppt, na.rm = TRUE) else NA)
+  du <- delta[delta$transect == "Upper", ]; dl <- delta[delta$transect == "Lower", ]
+  du$mid_m <- with(blk6, (from_m + to_m) / 2)[match(du$seg, blk6$block)]
+  dms <- sapply(wp$dist_m, function(x) abs(du$mid_m - x))
+  du$well <- wp$well[apply(dms, 1, which.min)]
+  circ_rho <- function(d, x, n_perm) {
+    o <- order(x); d <- d[o]; x <- x[o]; n <- length(d)
+    obs <- cor(d, x, method = "spearman")
+    null <- sapply(seq_len(n - 1), function(s) cor(d[(seq_len(n) + s - 1) %% n + 1], x, method = "spearman"))
+    c(rho = obs, p_two = (sum(abs(null) >= abs(obs)) + 1) / (length(null) + 1))
+  }
+  neg_wells <- do.call(rbind, lapply(c("d_salinity", "d_shade", "d_flood"), function(v) {
+    out <- lapply(c("MS1", "MS2"), function(w) {
+      dw <- du[du$well == w, ]
+      sf <- block_signflip(dw[[v]], dw$seg, block_len, n_perm_change)
+      bt <- replicate(n_boot_iv, block_boot_mean(dl[[v]], dl$seg, block_len) -
+                                 block_boot_mean(dw[[v]], dw$seg, block_len))
+      data.frame(trait = v, upper_part = paste0("Upper_", w), well_median_ppt = sal_med[[w]],
+                 n_blocks = nrow(dw), from_m = min(blk6$from_m[match(dw$seg, blk6$block)]),
+                 to_m = max(blk6$to_m[match(dw$seg, blk6$block)]),
+                 upper_part_shift = mean(dw[[v]]), p_greater = sf[["p_greater"]], p_less = sf[["p_less"]],
+                 lower_minus_part = mean(dl[[v]]) - mean(dw[[v]]),
+                 lo95 = quantile(bt, .025), hi95 = quantile(bt, .975), row.names = NULL)
+    })
+    d1 <- du[du$well == "MS1", ]; d2 <- du[du$well == "MS2", ]
+    bt <- replicate(n_boot_iv, block_boot_mean(d2[[v]], d2$seg, block_len) -
+                               block_boot_mean(d1[[v]], d1$seg, block_len))
+    cr <- circ_rho(du[[v]], du$mid_m, n_perm_change)
+    rbind(do.call(rbind, out),
+          data.frame(trait = v, upper_part = "MS2_minus_MS1", well_median_ppt = sal_med[["MS2"]] - sal_med[["MS1"]],
+                     n_blocks = nrow(du), from_m = min(blk6$from_m), to_m = max(blk6$to_m),
+                     upper_part_shift = mean(d2[[v]]) - mean(d1[[v]]), p_greater = NA, p_less = NA,
+                     lower_minus_part = NA, lo95 = quantile(bt, .025), hi95 = quantile(bt, .975), row.names = NULL),
+          data.frame(trait = v, upper_part = "rho_with_position", well_median_ppt = NA,
+                     n_blocks = nrow(du), from_m = min(blk6$from_m), to_m = max(blk6$to_m),
+                     upper_part_shift = cr[["rho"]], p_greater = NA, p_less = cr[["p_two"]],
+                     lower_minus_part = NA, lo95 = NA, hi95 = NA, row.names = NULL))
+  }))
+  results$neg_control_wells <- neg_wells
+  cat("\n[Stage 6e] Per well: Upper split at the nearer well (MS1 spring-like, MS2 more saline);",
+      "rho_with_position: p_less column holds the two-sided circular-shift p\n")
+  print(neg_wells, digits = 3, row.names = FALSE)
+  .Random.seed <- rng_6e
+}
+
 ## 6f. The manuscript's Figure 7, with uncertainty. Importance value (IV) of
 ##     each species cluster from Stage 3d (relative density + relative
 ##     dominance, /2, per transect x survey), and the Riverine:Tidal IV ratio
