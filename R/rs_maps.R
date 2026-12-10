@@ -13,6 +13,7 @@
 ##   fM3_cells_evi.png          the same for EVI
 ##   fM4_gradient_summary.png   along the river: early and late leaf-on levels, median shift, 1996-2017 trend
 suppressPackageStartupMessages({ library(data.table); library(sf); library(terra); library(ggplot2); library(patchwork); library(ggrepel); library(httr) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 out <- file.path("data", "landsat"); figd <- file.path("cff_outputs", "landsat")
 utm <- 32617
 
@@ -60,7 +61,7 @@ to_rgb <- function(r, lighten = 0.3, sat = 0.4) {
 }
 bm_img <- to_rgb(bm); bm_ext <- as.vector(ext(bm))
 
-pal_div <- c(low = "#8C510A", mid = "#F4F1EA", high = "#01665E")   # BrBG ends: decline brown, gain teal
+pal_div <- c(low = CFF_DIV[["red"]], mid = CFF_DIV[["mid"]], high = CFF_DIV[["blue"]])   # decline red, gain blue (R/palette.R)
 th <- theme_minimal(base_size = 9) + theme(panel.grid = element_blank(), axis.title = element_blank(),
   axis.text = element_text(size = 6.5, colour = "grey40"), plot.title = element_text(face = "bold", size = 9.5),
   plot.subtitle = element_text(size = 7.5, colour = "grey30"), legend.title = element_text(size = 7.5), legend.text = element_text(size = 7))
@@ -94,7 +95,7 @@ ov <- function(col, title, subtitle, lim, leg, zoom = FALSE) {
 fl <- st_as_sf(maps::map("state", "florida", plot = FALSE, fill = TRUE))
 bb <- st_as_sfc(st_bbox(st_transform(area, 4326)))
 inset <- ggplot() + geom_sf(data = fl, fill = "grey88", colour = "grey50", linewidth = 0.2) +
-  geom_sf(data = bb, fill = NA, colour = "#B2182B", linewidth = 0.6) + coord_sf(xlim = c(-87.7, -79.9), ylim = c(24.4, 31.1)) +
+  geom_sf(data = bb, fill = NA, colour = CFF_CAT[["red"]], linewidth = 0.6) + coord_sf(xlim = c(-87.7, -79.9), ylim = c(24.4, 31.1)) +
   theme_void() + theme(panel.background = element_rect(fill = "white", colour = "grey60", linewidth = 0.3))
 p1a <- ov("trend", "a  NDMI trend, 1996-2017", "Leaf-on Sen slope per decade\n(pixels within 90 m)", 0.02, "NDMI per decade") +
   inset_element(inset, left = 0.62, bottom = 0.74, right = 0.99, top = 0.99)
@@ -144,7 +145,7 @@ cell_maps("evi_d_on", 0.08, "Leaf-on EVI change in the cells crossed by the tran
 
 ## ---- fM4: along-river summary ----
 lab <- c(evi = "EVI", ndmi = "NDMI")
-col_p <- c(early = "#8A8F98", late = "#2F6DB5"); col_i <- c(NDMI = "#01665E", EVI = "#B35806")
+col_p <- CFF_PERIOD; col_i <- setNames(CFF_INDEX[c("ndmi", "evi")], c("NDMI", "EVI"))
 thg <- theme_classic(base_size = 9) + theme(plot.title = element_text(face = "bold", size = 9.5), legend.position = "top",
   legend.title = element_blank(), legend.text = element_text(size = 7.5), panel.grid.major.y = element_line(colour = "grey92"))
 lvl <- rbindlist(lapply(names(lab), function(v) rbind(

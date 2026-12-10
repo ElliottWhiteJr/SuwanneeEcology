@@ -30,6 +30,7 @@
 ##          cff_outputs/aquifer/fA1_aquifer_salinity.png
 
 suppressPackageStartupMessages({ library(data.table); library(sf); library(ggplot2); library(patchwork) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 sf_use_s2(FALSE)
 set.seed(20261209)
 nboot <- as.integer(Sys.getenv("CFF_N_BOOT", "999"))
@@ -184,22 +185,22 @@ tm <- fread("data/light_transect_markers.csv")[transect %in% c("MS", "TK", "LK")
 lv <- x[var == "cl_mgL" & year >= 2000, .(cl = median(val), n = .N), by = well][wl, on = "well", nomatch = 0]
 base <- function(t) ggplot() + geom_sf(data = fl, fill = "grey96", colour = "grey55", linewidth = 0.25) +
   coord_sf(xlim = bb[c(1, 3)], ylim = bb[c(2, 4)], expand = FALSE) + labs(x = NULL, y = NULL, title = t) + theme_bw(9) +
-  theme(panel.background = element_rect(fill = "#e6eef4"), panel.grid = element_blank())
+  theme(panel.background = element_rect(fill = CFF_WASH), panel.grid = element_blank())
 tlay <- list(geom_point(data = tm, aes(lon, lat), shape = 4, size = 2.5, stroke = 1),
              geom_text(data = tm, aes(lon, lat, label = transect), nudge_x = 0.045, size = 2.8, fontface = "bold"))
 clb <- c(3, 10, 30, 100, 250, 1000, 3000)
 ga <- base("a  Chloride since 2000 (well median)") +
   geom_point(data = lv[order(cl)], aes(lon, lat, fill = pmin(cl, 3000)), shape = 21, colour = "grey25", stroke = 0.15, size = 1.9) +
-  scale_fill_gradientn("Chloride\n(mg/L)", colours = c("#f7f4ea", "#e5cf9c", "#c98d3f", "#8c510a", "#3d1f03"), trans = "log10",
+  scale_fill_gradientn("Chloride\n(mg/L)", colours = CFF_SEQ_ORANGE, trans = "log10",
                        breaks = clb, limits = c(2, 3000), oob = scales::squish) + tlay
 gb <- base("b  Change, 2000-06 to 2017-26 (same wells)") +
   geom_point(data = wl, aes(lon, lat), colour = "grey75", size = 0.4) +
   geom_point(data = pr, aes(lon, lat, fill = pmax(-0.3, pmin(0.3, d_log10))), shape = 21, colour = "grey20", stroke = 0.2, size = 2.6) +
-  scale_fill_gradient2("Change in\nlog10 chloride", low = "#2b6a99", mid = "white", high = "#8c510a", limits = c(-0.3, 0.3),
+  scale_fill_gradient2("Change in\nlog10 chloride", low = CFF_DIV[["blue"]], mid = CFF_DIV[["mid"]], high = CFF_DIV[["red"]], limits = c(-0.3, 0.3),
                        breaks = c(-0.3, 0, 0.3), labels = c("-0.3 (-50%)", "0", "+0.3 (x2)")) + tlay
 gc <- ggplot(pr, aes(coast_km, d_log10)) + geom_hline(yintercept = 0, linetype = 2, colour = "grey40") +
-  geom_point(shape = 21, fill = "#c98d3f", colour = "grey20", size = 2, alpha = 0.85) +
-  geom_smooth(method = "loess", se = FALSE, colour = "#8c510a", formula = y ~ x, span = 1, linewidth = 0.8) +
+  geom_point(shape = 21, fill = CFF_CAT[["orange"]], colour = "grey20", size = 2, alpha = 0.85) +
+  geom_smooth(method = "loess", se = FALSE, colour = CFF_INK, formula = y ~ x, span = 1, linewidth = 0.8) +
   labs(x = "Distance to the Gulf coast (km)", y = "Change in log10 chloride",
        title = sprintf("c  Rise is region-wide, not coastward\n(median %+.0f%%, %d of %d wells up; rho with distance %+.2f)",
                        100 * (10^median(pr$d_log10) - 1), sum(pr$d_log10 > 0), nrow(pr), s1$estimate)) + theme_classic(9)
@@ -207,7 +208,7 @@ cw <- ann[var == "cl_mgL" & year >= 2000, .(n = .N, med = median(val)), by = wel
 dd <- x[var == "cl_mgL" & well %in% cw$well & year >= 2000][, lab := factor(sprintf("%s (%.0f km)", substr(wl$name[match(well, wl$well)], 1, 24), coast_km),
                                                                           levels = sprintf("%s (%.0f km)", substr(cw$name, 1, 24), cw$coast_km))]
 gd <- ggplot(dd, aes(date, val)) + geom_hline(yintercept = 250, linetype = 3) + geom_point(size = 0.9, colour = "grey25") +
-  geom_smooth(method = "lm", se = FALSE, colour = "#8c510a", formula = y ~ x, linewidth = 0.7) + scale_y_log10() +
+  geom_smooth(method = "lm", se = FALSE, colour = CFF_INK, formula = y ~ x, linewidth = 0.7) + scale_y_log10() +
   facet_wrap(~ lab, scales = "free_y", nrow = 2) + labs(x = NULL, y = "Chloride (mg/L, log)", title = "d  Saltiest coastal wells (< 10 km) with >= 6 years since 2000 (dotted: 250 mg/L)") +
   theme_classic(8) + theme(strip.background = element_blank())
 g <- (ga | gb) / gc / gd + plot_layout(heights = c(1.3, 0.75, 0.9))

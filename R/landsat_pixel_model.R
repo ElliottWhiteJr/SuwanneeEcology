@@ -34,6 +34,7 @@
 ## Outputs: data/landsat/landsat_pixel_model.csv, landsat_pixel_model_transects.csv, data/bigbend/bb_pixel_model<tag>.csv;
 ## figure cff_outputs/landsat/fL10_pixel_model.png.
 suppressPackageStartupMessages({ library(data.table); library(lmerTest); library(nlme); library(ggplot2); library(patchwork) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 set.seed(20261211)
 nperm <- as.integer(Sys.getenv("CFF_N_PERM", "199")); nboot <- as.integer(Sys.getenv("CFF_N_BOOT", "499"))
 mask <- Sys.getenv("CFF_BB_MASK"); tag <- paste0(if (nzchar(mask)) paste0("_", mask) else "", if (Sys.getenv("CFF_BB_TIDE") == "drop") "_notide" else "")
@@ -133,14 +134,14 @@ if (tag == "") {
     geom_errorbar(aes(ymin = trend - 1.96 * sqrt(cv), ymax = trend + 1.96 * sqrt(cv)), width = 0) + geom_point(size = 2) +
     geom_abline(data = fl, aes(slope = slope, intercept = int), colour = "grey30", linetype = 2) +
     geom_text(aes(label = transect), size = 2.5, nudge_x = 3, colour = "grey30", show.legend = FALSE) +
-    facet_wrap(~ toupper(index), scales = "free_y") + scale_colour_manual(values = c(riverine = "#2b6a99", `upper tidal` = "#8c510a", `lower tidal` = "#b2182b"), name = NULL) +
+    facet_wrap(~ toupper(index), scales = "free_y") + scale_colour_manual(values = CFF_REACH, name = NULL) +
     labs(x = "River km (Light et al.)", y = "Transect trend 1996-2017 (per decade; pixel model, 95%)", title = "a  Transect trends from the pixel-level model; dashed: fixed rkm gradient") +
     theme_classic(9) + theme(strip.background = element_blank(), legend.position = "top")
   bl <- rbindlist(blup)[set == "all six" & response != "slope_1996_2017"][, response := factor(response, c("slope_1996_2012", "slope_2013_2024"), c("1996-2012", "2013-2024"))]
   fx <- rb[set == "neighbours" & response != "slope_1996_2017"][, response := factor(response, c("slope_1996_2012", "slope_2013_2024"), c("1996-2012", "2013-2024"))]
   gb <- ggplot(bl, aes(gradient, river, colour = index)) + geom_vline(xintercept = 0, linetype = 2, colour = "grey50") + geom_point(size = 2) +
     geom_vline(data = fx, aes(xintercept = gradient, colour = index), linewidth = 0.4) +
-    facet_wrap(~ response) + scale_colour_manual(values = c(ndmi = "#2b6a99", evi = "#8c510a"), name = NULL) +
+    facet_wrap(~ response) + scale_colour_manual(values = CFF_INDEX[c("ndmi", "evi")], name = NULL) +
     labs(x = "Gradient of pixel trend with river km, 0-40 km (per decade per 10 km; positive = more decline toward the mouth)", y = NULL,
          title = "b  River gradients from the joint model (points: each river; lines: neighbours' mean)") + theme_classic(9) + theme(strip.background = element_blank(), legend.position = "top")
   ggsave(file.path(fd, "fL10_pixel_model.png"), ga / gb, width = 10, height = 8, dpi = 200); cat("wrote", file.path(fd, "fL10_pixel_model.png"), "\n")

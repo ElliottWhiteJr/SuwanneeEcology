@@ -46,6 +46,7 @@
 ## Outputs: data/landsat/rs_cells.csv, rs_cell_curves.csv, rs_transect_quantiles.csv,
 ## rs_ground_tests.csv; figures cff_outputs/landsat/fL3-fL6.
 suppressPackageStartupMessages({ library(data.table); library(sf); library(ggplot2) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 source(file.path("R", "landsat_screen.R")); source(file.path("R", "geometry_defs.R"))
 set.seed(20261210)
 out <- file.path("data", "landsat"); figd <- file.path("cff_outputs", "landsat"); dir.create(figd, showWarnings = FALSE, recursive = TRUE)
@@ -418,14 +419,14 @@ cat("\ntransect summary:\n"); print(tm[order(-rkm), .(transect, rkm, cells, tax_
 if (nzchar(tag)) { cat("\nsensitivity run", tag, ": no figures\n"); quit(save = "no") }
 lev <- tr[order(-rkm), transect]
 ck[, transect := factor(transect, levels = lev)]
-pal_p <- c(early = "#8A8F98", late = "#2F6DB5")
+pal_p <- CFF_PERIOD
 th <- theme_minimal(base_size = 10) + theme(panel.grid.minor = element_blank(), strip.text = element_text(face = "bold"))
 lab <- c(evi = "EVI", ndmi = "NDMI")
 ## fL3: change in seasonal range vs Taxodium share
 d3 <- rbindlist(lapply(idx, function(v) ck[, .(transect, tax_share, evg_share, d = get(paste0(v, "_d_range")), index = lab[v])]))
 p3 <- ggplot(d3[!is.na(d)], aes(tax_share, d)) + geom_hline(yintercept = 0, colour = "grey60") +
   geom_point(aes(colour = evg_share), size = 1.6, alpha = 0.8) + geom_smooth(method = "lm", formula = y ~ x, colour = "black", linewidth = 0.6, se = FALSE) +
-  scale_colour_gradient(low = "#C9D7EA", high = "#1E4E8C", name = "Evergreen\nshare") +
+  scale_colour_gradient(low = CFF_SEQ[[1]], high = CFF_SEQ[[7]], name = "Evergreen\nshare") +
   facet_wrap(~index, scales = "free_y") + labs(x = "Taxodium share of 1996 basal area in the cell", y = "Change in seasonal range\n(2008-19 minus 1986-97)") + th
 ggsave(file.path(figd, "fL3_season_change_vs_taxodium.png"), p3, width = 7, height = 3.4, dpi = 200)
 ## fL4: leaf-on distributions early vs late by transect
@@ -450,7 +451,7 @@ ggsave(file.path(figd, "fL5_seasonal_curves.png"), p5, width = 8, height = 4.8, 
 d6 <- rbindlist(lapply(idx, function(v) ck[transect %in% resurveyed & n_t1 >= 1, .(transect, obs_change, d = get(paste0(v, "_d_on")), index = lab[v])]))
 p6 <- ggplot(d6[!is.na(d) & !is.na(obs_change)], aes(obs_change, d, colour = transect)) + geom_hline(yintercept = 0, colour = "grey60") +
   geom_vline(xintercept = 0, colour = "grey60") + geom_point(size = 1.8) +
-  scale_colour_manual(values = c(MS = "#2F6DB5", TK = "#D08A2E", LK = "#3E9C6B"), name = NULL) +
+  scale_colour_manual(values = CFF_SITE3, name = NULL) +
   facet_wrap(~index, scales = "free_y") + labs(x = "Observed basal-area change in the cell, 1996 to resurvey (proportion)", y = "Leaf-on mean, late minus early") + th
 ggsave(file.path(figd, "fL6_ground_link_resurvey.png"), p6, width = 7, height = 3.4, dpi = 200)
 cat("\nwrote", file.path(out, c("rs_cells.csv", "rs_cell_curves.csv", "rs_transect_quantiles.csv", "rs_transect_summary.csv", "rs_ground_tests.csv")), "\nfigures in", figd, "\n")

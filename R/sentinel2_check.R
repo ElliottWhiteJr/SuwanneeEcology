@@ -25,6 +25,7 @@
 ## Outputs: data/sentinel2/s2_cell_annual.csv, s2_pixel_mix.csv, s2_tests.csv, s2_transect_trends.csv;
 ## figure cff_outputs/landsat/fS1_sentinel2.png.
 suppressPackageStartupMessages({ library(data.table); library(sf); library(ggplot2); library(patchwork) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 sf_use_s2(FALSE); set.seed(20261212)
 nperm <- as.integer(Sys.getenv("CFF_N_PERM", "999"))
 od <- file.path("data", "sentinel2"); ld <- file.path("data", "landsat"); fd <- file.path("cff_outputs", "landsat")
@@ -142,15 +143,15 @@ options(width = 200); print(out, digits = 3)
 f1 <- merge(pm[within30 == TRUE], rk, by = "transect")[, transect := factor(transect, rk[order(-rkm), transect])]
 ga <- ggplot(f1, aes(transect, water_share)) + geom_boxplot(outlier.size = 0.6, fill = "grey92") +
   labs(x = NULL, y = "Share of the 30 m pixel that is water\n(10 m cells classed water >= 50%)", title = "a  Open water inside Landsat pixels (within 30 m)") + theme_classic(9)
-gb <- ggplot(q2, aes(ndmi_pix, ndmi_belt)) + geom_abline(linetype = 2, colour = "grey50") + geom_point(size = 0.8, colour = "#2b6a99", alpha = 0.6) +
+gb <- ggplot(q2, aes(ndmi_pix, ndmi_belt)) + geom_abline(linetype = 2, colour = "grey50") + geom_point(size = 0.8, colour = CFF_CAT[["blue"]], alpha = 0.6) +
   labs(x = "NDMI, whole 30 m pixel (10 m cells)", y = "NDMI, belt cells only", title = "b  Belt vs pixel, 2018-2020") + theme_classic(9)
 q3 <- out[question == "Q3"][, `:=`(res = sub(" ~.*", "", what), metric = sub("^[a-z]+ ~ ", "", what))]
 gc <- ggplot(q3, aes(estimate, metric, colour = res)) + geom_vline(xintercept = 0, linetype = 2, colour = "grey50") + geom_point(size = 2) +
   geom_text(aes(label = ifelse(p < 0.05, "*", "")), nudge_y = 0.25, show.legend = FALSE) +
-  scale_colour_manual(values = c(ndmi = "#2b6a99", evi = "#8c510a"), name = NULL) +
+  scale_colour_manual(values = CFF_INDEX[c("ndmi", "evi")], name = NULL) +
   labs(x = "Mean within-transect Spearman (* p < 0.05, circular shift)", y = NULL, title = "c  Ground vs index at 10 m and 30 m") + theme_classic(9) + theme(legend.position = "top")
 tl4 <- melt(tt, id.vars = c("transect", "rkm"), measure.vars = c("s2_belt_ndmi", "s2_all_ndmi", "ls_ndmi"))
 gd <- ggplot(tl4, aes(rkm, value, colour = variable)) + geom_hline(yintercept = 0, colour = "grey60") + geom_point(size = 1.8) +
-  scale_colour_manual(values = c(s2_belt_ndmi = "#b2182b", s2_all_ndmi = "#ef8a62", ls_ndmi = "#2b6a99"), labels = c("S2 belt", "S2 within 90 m", "Landsat within 90 m"), name = NULL) +
+  scale_colour_manual(values = c(s2_belt_ndmi = CFF_CAT[["orange"]], s2_all_ndmi = CFF_CAT[["aqua"]], ls_ndmi = CFF_CAT[["blue"]]), labels = c("S2 belt", "S2 within 90 m", "Landsat within 90 m"), name = NULL) +
   labs(x = "River km", y = "NDMI trend 2017-2024 (per decade)", title = "d  Recovery-phase trend, 10 m vs 30 m") + theme_classic(9) + theme(legend.position = "top")
 ggsave(file.path(fd, "fS1_sentinel2.png"), (ga | gb) / (gc | gd), width = 11, height = 8, dpi = 200); cat("wrote", file.path(fd, "fS1_sentinel2.png"), "\n")

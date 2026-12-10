@@ -29,6 +29,7 @@
 ## Outputs: data/salinization_annual.csv, data/salinization_tests.csv, data/salinization_sealevel.csv, cff_outputs/aquifer/fA2_surface_vs_groundwater.png
 
 suppressPackageStartupMessages({ library(data.table); library(ggplot2); library(patchwork) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 set.seed(20261210)
 nboot <- as.integer(Sys.getenv("CFF_N_BOOT", "999"))
 fd <- file.path("cff_outputs", "aquifer"); dir.create(fd, showWarnings = FALSE, recursive = TRUE)
@@ -179,7 +180,7 @@ options(width = 220); print(res[, .(tier, series, driver, years, n_units, trend 
 cat("\nGopher River share of days > 1000 uS/cm vs qz: rho", round(cor(s$share_brackish, s$qz, method = "spearman"), 2), "\n")
 
 ## ---- figure -----------------------------------------------------------------------------------
-cols <- c(surface = "#2b6a99", `surface (net of sea level)` = "#7fa7c9", floodplain = "#5a9e6f", `aquifer coastal` = "#8c510a", `aquifer inland` = "#c98d3f")
+cols <- c(surface = CFF_CAT[["blue"]], `surface (net of sea level)` = CFF_SEQ[[3]], floodplain = CFF_CAT[["aqua"]], `aquifer coastal` = CFF_CAT[["orange"]], `aquifer inland` = CFF_CAT[["yellow"]])
 lab <- c(surface = "Tidal river (Gopher River SpC)", `surface (net of sea level)` = "Tidal river, daily: sea level and season held", floodplain = "Floodplain water table, Lower (hindcast)",
          `aquifer coastal` = "Upper Floridan, < 10 km (chloride)", `aquifer inland` = "Upper Floridan, > 20 km (chloride)")
 dr <- fread("data/landsat/landsat_timing_drivers.csv")[year %in% 1990:2026 & qz < -1]

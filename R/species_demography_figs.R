@@ -2,12 +2,13 @@
 ## Rscript R/species_demography_figs.R [out_dir = cff_outputs/species_demog] [ranges_dir = cff_outputs/ranges]
 ## CFF_NOCAP=1 writes caption-free copies to <out_dir>/nocap.
 suppressPackageStartupMessages({ library(ggplot2); library(ggrepel); library(patchwork) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 arg <- function(i, def) { a <- commandArgs(TRUE); if (length(a) >= i && nzchar(a[i])) a[i] else def }
 rdir <- arg(2, "cff_outputs/ranges")
 out <- arg(1, "cff_outputs/species_demog"); r <- readRDS(file.path(out, "demog.rds")); p <- r$pops
 FONT <- "Liberation Sans"; lev <- c("Upper", "Middle", "Lower"); code <- c(Upper = "MS", Middle = "TK", Lower = "LK")
 lab_t <- c(Upper = "Upper (MS, 42.5 rkm)", Middle = "Middle (TK, 19.8)", Lower = "Lower (LK, 5.1)")
-TCOL <- c(Upper = "#f47230", Middle = "#00b894", Lower = "#257de0"); TSHP <- c(Upper = 17, Middle = 16, Lower = 15)
+TCOL <- CFF_TRANSECT; TSHP <- c(Upper = 17, Middle = 16, Lower = 15)
 sp_name <- c(acerub="Acer rubrum", frapro="Fraxinus profunda", nysbif="Nyssa biflora", quelau="Quercus laurifolia",
   taxdis="Taxodium distichum", ulmame="Ulmus americana", betnig="Betula nigra", caraqu="Carya aquatica",
   cepocc="Cephalanthus occidentalis", fracar="Fraxinus caroliniana", gleaqu="Gleditsia aquatica", plaaqu="Planera aquatica",
@@ -17,7 +18,7 @@ sp_name <- c(acerub="Acer rubrum", frapro="Fraxinus profunda", nysbif="Nyssa bif
   ilecas="Ilex cassine", iledec="Ilex decidua", ileopa="Ilex opaca", junsil="Juniperus silicicola", nyssyl="Nyssa sylvatica",
   ostvir="Ostrya virginiana", perpal="Persea palustris", pintae="Pinus taeda", quenig="Quercus nigra", quevir="Quercus virginiana",
   salcar="Salix caroliniana", salnig="Salix nigra", ulmala="Ulmus alata", ulmcra="Ulmus crassifolia", vibobo="Viburnum obovatum")
-ECOL <- c("beyond mapped range" = "#0e3d7e", "at limit (≤ 50 km)" = "#2370cd", "near limit (50–150 km)" = "#84b9f3", "interior (> 150 km)" = "#e3e3e3")
+ECOL <- c("beyond mapped range" = CFF_ORD[[4]], "at limit (≤ 50 km)" = CFF_ORD[[2]], "near limit (50–150 km)" = CFF_ORD[[1]], "interior (> 150 km)" = "#e3e3e3")
 th <- theme_classic(base_size = 10.5, base_family = FONT) +
   theme(plot.title = element_text(face = "bold", size = 11), axis.title = element_text(face = "bold", size = 9.5),
         axis.text = element_text(colour = "black", size = 8.8), plot.tag = element_text(face = "bold", size = 12),
@@ -25,7 +26,7 @@ th <- theme_classic(base_size = 10.5, base_family = FONT) +
         strip.background = element_blank(), strip.text = element_text(face = "bold", size = 9.5),
         panel.grid.major.y = element_line(colour = "grey93", linewidth = 0.3))
 save <- function(g, f, w, h) { d <- out; if (Sys.getenv("CFF_NOCAP") == "1") { d <- file.path(out, "nocap"); dir.create(d, FALSE); g <- if (inherits(g, "patchwork")) (g & theme(plot.caption = element_blank())) + plot_annotation(theme = theme(plot.caption = element_blank())) else g + labs(caption = NULL) }; ggsave(file.path(d, f), g, width = w, height = h, dpi = 220, device = ragg::agg_png, bg = "white") }
-DIVF <- scale_fill_gradientn(colours = c("#b2182b", "#ef8a62", "#efefef", "#67a9cf", "#2166ac"), limits = c(-8, 8),
+DIVF <- scale_fill_gradientn(colours = CFF_DIV5, limits = c(-8, 8),
                              oob = scales::squish, name = "Net basal-area\nchange (%/yr)", breaks = c(-8, -4, 0, 4, 8),
                              labels = c("≤ −8", "−4", "0", "+4", "≥ +8"))
 fp <- function(x) ifelse(x < 0.001, "< 0.001", sprintf("= %.3f", x))
@@ -143,7 +144,7 @@ save(g3, "fD3_grouping_tests.png", 11.5, 7.2)
 ## ---- Figure D4: species followed across transects ----
 pm <- p[p$species %in% r$multi, ]; pm$rkm <- c(Upper = 42.5, Middle = 19.8, Lower = 5.1)[pm$transect]
 pm$spn2 <- sp_name[pm$species]
-SCOL <- c(taxdis = "#f47230", nysaqu = "#257de0", frapro = "#00b894", nysbif = "#f2a600", magvir = "#ee7fac", ulmame = "#008a17")
+SCOL <- setNames(CFF_CAT[c("orange", "blue", "aqua", "yellow", "magenta", "green")], c("taxdis", "nysaqu", "frapro", "nysbif", "magvir", "ulmame"))
 sl <- function(v, lo, hi, yl, tg, lim) {
   d <- pm; d$v <- d[[v]]; d$lo <- d[[lo]]; d$hi <- d[[hi]]
   ends <- do.call(rbind, lapply(split(d, d$species), function(x) x[which.min(x$rkm), ]))
@@ -205,7 +206,7 @@ st_pts <- st_transform(R$site, 4326)
 g6 <- ggplot() + geom_sf(data = states, fill = "grey97", colour = "grey70", linewidth = 0.2) +
   geom_sf(data = rg, aes(fill = edge4), colour = NA, alpha = 0.75) +
   geom_sf(data = states, fill = NA, colour = "grey55", linewidth = 0.15) +
-  geom_sf(data = st_pts, shape = 21, size = 1.3, fill = "#f47230", colour = "black", stroke = 0.3) +
+  geom_sf(data = st_pts, shape = 21, size = 1.3, fill = CFF_CAT[["orange"]], colour = "black", stroke = 0.3) +
   facet_wrap(~ panel, ncol = 5) + scale_fill_manual(values = ECOL[1:3], name = "Study area relative to range") +
   coord_sf(xlim = bb[c("xmin", "xmax")], ylim = bb[c("ymin", "ymax")], expand = FALSE) +
   labs(title = "Species at or beyond a mapped range limit at the Lower Suwannee",
@@ -234,7 +235,7 @@ rt <- r$rare_tab; rt$grp <- paste0(ifelse(rt$rare, "Rare (< 10 stems per transec
 rt$lo <- qbeta(0.025, rt$died + 0.5, rt$stems - rt$died + 0.5); rt$hi <- qbeta(0.975, rt$died + 0.5, rt$stems - rt$died + 0.5)
 em <- r$edge_mort
 d7b <- ggplot(rt, aes(mort_int, grp)) + geom_errorbarh(aes(xmin = lo, xmax = hi), height = 0, linewidth = 0.6) +
-  geom_point(aes(fill = edge), shape = 21, size = 3.2) + scale_fill_manual(values = c(`TRUE` = "#2370cd", `FALSE` = "#e3e3e3"), guide = "none") +
+  geom_point(aes(fill = edge), shape = 21, size = 3.2) + scale_fill_manual(values = c(`TRUE` = CFF_ORD[[2]], `FALSE` = "#e3e3e3"), guide = "none") +
   geom_text(aes(label = sprintf("%d spp, %d stems", species, stems)), nudge_y = 0.3, family = FONT, size = 2.7) +
   scale_x_continuous(labels = scales::percent, limits = c(0, 1)) +
   labs(x = "Stems dead by the resurvey (pooled; 95% interval)", y = NULL, tag = "B", title = "Mortality by rarity and range position",

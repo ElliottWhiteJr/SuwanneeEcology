@@ -21,6 +21,7 @@
 ##   landsat_trend_gradient.csv   Spearman of the transect slopes with river km
 ## Figures (cff_outputs/landsat/): fL1 leaf-on NDMI by transect and year, fL2 slope vs river km.
 suppressPackageStartupMessages({ library(data.table); library(ggplot2) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 source(file.path("R", "landsat_screen.R"))
 set.seed(20261209)
 out <- file.path("data", "landsat"); figd <- file.path("cff_outputs", "landsat"); dir.create(figd, showWarnings = FALSE, recursive = TRUE)
@@ -104,7 +105,7 @@ f1 <- ct[season == "leaf_on" & zone == "all90" & grid == "primary" & coverage >=
 f1[, lab := factor(sprintf("%s (%s, rkm %.1f)", transect, name, rkm), levels = unique(f1[order(-rkm)][, sprintf("%s (%s, rkm %.1f)", transect, name, rkm)]))]
 g1 <- ggplot(f1, aes(year, ndmi)) + annotate("rect", xmin = t1, xmax = t2, ymin = -Inf, ymax = Inf, fill = "grey93") +
   geom_vline(xintercept = 2016.67, linetype = 3, colour = "grey40") +
-  geom_line(colour = "#2b6a99", linewidth = 0.5) + geom_point(aes(size = obs_per_pixel), colour = "#2b6a99", shape = 16, alpha = 0.7) +
+  geom_line(colour = CFF_CAT[["blue"]], linewidth = 0.5) + geom_point(aes(size = obs_per_pixel), colour = CFF_CAT[["blue"]], shape = 16, alpha = 0.7) +
   scale_size_area("Observations\nper pixel", max_size = 2.2) + facet_wrap(~ lab, ncol = 3) +
   labs(x = NULL, y = "Leaf-on NDMI (median of pixels within 90 m)",
        title = "Leaf-on canopy moisture index at the twelve Light et al. transects, 1984-2024",
@@ -114,7 +115,7 @@ f2 <- tt[index == "ndmi" & grid == "primary"]
 g2 <- ggplot(f2, aes(rkm, slope_per_decade, colour = zone)) + geom_hline(yintercept = 0, linetype = 2) +
   geom_pointrange(aes(ymin = lo95, ymax = hi95), position = position_dodge(width = 2.5), size = 0.3) +
   geom_text(data = f2[zone == "all90"], aes(label = transect), vjust = -1.1, size = 3, colour = "black") +
-  scale_colour_manual(NULL, values = c(all90 = "#2b6a99", within30 = "#d4793a"), labels = c(all90 = "within 90 m", within30 = "within 30 m")) +
+  scale_colour_manual(NULL, values = c(all90 = CFF_CAT[["blue"]], within30 = CFF_CAT[["orange"]]), labels = c(all90 = "within 90 m", within30 = "within 30 m")) +
   labs(x = "Distance from the river mouth (rkm)", y = "NDMI trend 1996-2017 (per decade)",
        title = "Leaf-on NDMI trend between surveys along the river",
        subtitle = "Median of pixel Sen slopes; 95% intervals from 90 m along-line block bootstrap") + th

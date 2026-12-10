@@ -28,6 +28,7 @@
 ##          cff_outputs/landsat/fL8_pixel_hydroperiod.png
 
 suppressPackageStartupMessages({ library(data.table); library(ggplot2); library(patchwork) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 set.seed(20261211)
 nperm <- as.integer(Sys.getenv("CFF_N_PERM", "999"))
 within_m <- as.numeric(Sys.getenv("CFF_LS_T3_WITHIN", "30"))
@@ -119,14 +120,14 @@ if (tag == "") {
   lev <- tr[order(-rkm), transect]
   pd <- pdat[index == "ndmi" & is.finite(slope_1996_2017)][, transect := factor(transect, lev)]
   ga <- ggplot(pd, aes(hydroperiod, slope_1996_2017)) + geom_hline(yintercept = 0, colour = "grey60") +
-    geom_point(size = 0.9, alpha = 0.6, colour = "#2b6a99") + geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = "#8c510a", linewidth = 0.6) +
+    geom_point(size = 0.9, alpha = 0.6, colour = CFF_CAT[["blue"]]) + geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = CFF_INK, linewidth = 0.6) +
     facet_wrap(~ transect, nrow = 2) + labs(x = "River-stage hydroperiod 1996-2016 (share of days)", y = "NDMI trend 1996-2017 (per decade)",
     title = sprintf("a  Pixels within %g m of each line (brown: within-transect fit)", within_m)) +
     theme_classic(8) + theme(strip.background = element_blank(), strip.text = element_text(face = "bold"))
   rb <- res[predictor == "hydroperiod"][, response := factor(response, c("slope_1996_2017", "slope_1996_2012", "slope_2013_2024", "drought_qz3"),
     c("Trend 1996-2017", "Trend 1996-2012\n(decline phase)", "Trend 2013-2024\n(recovery)", "Drought sensitivity\n(per SD of 3-yr discharge)"))]
   gb <- ggplot(rb, aes(estimate, index)) + geom_vline(xintercept = 0, linetype = 2, colour = "grey50") +
-    geom_errorbarh(aes(xmin = null_lo, xmax = null_hi), height = 0.25, colour = "grey60") + geom_point(size = 2.4, colour = "#8c510a") +
+    geom_errorbarh(aes(xmin = null_lo, xmax = null_hi), height = 0.25, colour = "grey60") + geom_point(size = 2.4, colour = CFF_CAT[["orange"]]) +
     geom_text(aes(label = sprintf("slope p %.2f\nrank p %.2f", p_two, p_rho_two)), vjust = -0.35, size = 2.4, lineheight = 0.9) +
     scale_x_continuous(expand = expansion(mult = 0.25)) +
     facet_wrap(~ response, nrow = 1, scales = "free_x") +

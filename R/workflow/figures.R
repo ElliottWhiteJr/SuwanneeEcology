@@ -5,6 +5,7 @@
 ## FIGURES
 ## =============================================================================
 theme_set(theme_bw(base_size = 11))
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 
 p1 <- ses_seg |> filter(metric == "CWM") |>
   ggplot(aes(transect, ses, fill = survey)) +
@@ -12,7 +13,7 @@ p1 <- ses_seg |> filter(metric == "CWM") |>
   geom_hline(yintercept = c(-1.96, 1.96), linetype = 3, colour = "grey50") +
   geom_boxplot(outlier.shape = NA, alpha = .6) +
   geom_point(position = position_jitterdodge(jitter.width = .15), size = 1, alpha = .6) +
-  facet_wrap(~ trait) +
+  facet_wrap(~ trait) + scale_fill_manual(values = unname(c(CFF_REF, CFF_CAT[["blue"]])), name = NULL) +
   labs(x = NULL, y = "SES of community-weighted tolerance",
        title = "Stage 4: filter strength by position and survey")
 ggsave(file.path(out_dir, "fig_stage4_ses.png"), p1, width = 8, height = 3.5, dpi = 200)
@@ -29,7 +30,7 @@ ggsave(file.path(out_dir, "fig_stage5_mortality_filters.png"), p2, width = 8, he
 
 p3 <- ggplot(delta, aes(salinity_t1, shade_t1)) +
   geom_segment(aes(xend = salinity_t2, yend = shade_t2, colour = transect),
-               arrow = arrow(length = unit(0.12, "cm"))) +
+               arrow = arrow(length = unit(0.12, "cm"))) + scale_colour_manual(values = CFF_TRANSECT) +
   labs(x = "Community-weighted salinity tolerance", y = "Community-weighted shade tolerance",
        colour = NULL, title = "Stage 6: segment trajectories t1 -> t2 (Panel B pathways)")
 ggsave(file.path(out_dir, "fig_stage6_trajectories.png"), p3, width = 6, height = 4.5, dpi = 200)
@@ -60,6 +61,7 @@ if (!is.null(results$species_effects)) {
     geom_pointrange(aes(ymin = own_effect - 1.96 * own_SE, ymax = own_effect + 1.96 * own_SE,
                         colour = factor(salinity)), size = .3) +
     geom_text(aes(label = label), size = 2.8, nudge_x = .006, hjust = 0) +
+    scale_colour_manual(values = setNames(CFF_ORD, 1:4)) +
     scale_x_continuous(labels = scales::percent, expand = expansion(mult = c(0.03, 0.12))) +
     labs(x = "Share of pool t1 basal area", y = "Log-hazard departure from tolerance prediction",
          colour = "Salinity\nscore", title = "Stage 7f: each species' own mortality departure (95% CI)", subtitle = sub7)

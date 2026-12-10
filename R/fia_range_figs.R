@@ -2,6 +2,7 @@
 ## Figures D8-D9. Rscript R/fia_range_figs.R [fia_dir = cff_outputs/fia] [ranges_dir = cff_outputs/ranges] [demog_dir = cff_outputs/species_demog]
 ## Run from the repository root after R/build_fia_ranges.R and R/species_demography.R. CFF_NOCAP=1 as in R/species_demography_figs.R.
 suppressPackageStartupMessages({ library(sf); library(ggplot2); library(ggrepel); library(patchwork); library(glmmTMB) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 sf_use_s2(FALSE)
 arg <- function(i, def) { a <- commandArgs(TRUE); if (length(a) >= i && nzchar(a[i])) a[i] else def }
 fd <- arg(1, "cff_outputs/fia"); rdir <- arg(2, "cff_outputs/ranges"); dd <- arg(3, "cff_outputs/species_demog")
@@ -22,8 +23,8 @@ th <- theme_classic(base_size = 10.5, base_family = FONT) +
         legend.title = element_text(face = "bold", size = 9), legend.text = element_text(size = 8.8),
         strip.background = element_blank(), plot.caption = element_text(size = 7.8, hjust = 0, colour = "grey20"))
 save <- function(g, f, w, h) { d <- dd; if (Sys.getenv("CFF_NOCAP") == "1") { d <- file.path(dd, "nocap"); dir.create(d, FALSE); g <- if (inherits(g, "patchwork")) (g & theme(plot.caption = element_blank())) + plot_annotation(theme = theme(plot.caption = element_blank())) else g + labs(caption = NULL) }; ggsave(file.path(d, f), g, width = w, height = h, dpi = 220, device = ragg::agg_png, bg = "white") }
-CL <- c("beyond (no FIA record within 50 km)" = "#0e3d7e", "at limit (sampled absence ≤ 50 km)" = "#2370cd",
-        "near limit (50–150 km)" = "#84b9f3", "interior (> 150 km)" = "#e3e3e3", "too sparse in FIA to place" = "#fff2cc", "not recorded by FIA" = "white")
+CL <- c("beyond (no FIA record within 50 km)" = CFF_ORD[[4]], "at limit (sampled absence ≤ 50 km)" = CFF_ORD[[2]],
+        "near limit (50–150 km)" = CFF_ORD[[1]], "interior (> 150 km)" = "#e3e3e3", "too sparse in FIA to place" = "#fff2cc", "not recorded by FIA" = "white")
 res <- res[res$code != "nyssyl" | TRUE, ]
 ## ---- Figure D8: FIA occurrences with Little's range outline ----
 show <- res$code[res$fia_edge %in% names(CL)[1:3] | res$little_edge %in% c("outside mapped range", "at range limit (≤ 50 km or small outlier)")]
@@ -46,9 +47,9 @@ lit <- do.call(rbind, lapply(show, function(s) if (!is.null(L$geoms[[s]])) {
 lit$panel <- factor(labs_[lit$code], labs_)
 allp <- F$loc; site <- st_transform(L$site, 4326)
 g8 <- ggplot() + geom_sf(data = states, fill = "grey98", colour = "grey75", linewidth = 0.2) +
-  geom_sf(data = lit, fill = "#2370cd", alpha = 0.12, colour = "#2370cd", linewidth = 0.35, linetype = "dashed") +
-  geom_point(data = occ, aes(LON, LAT), size = 0.35, colour = "#b2182b", alpha = 0.7) +
-  geom_sf(data = site, shape = 21, size = 1.4, fill = "#f2a600", colour = "black", stroke = 0.3) +
+  geom_sf(data = lit, fill = CFF_CAT[["blue"]], alpha = 0.12, colour = CFF_CAT[["blue"]], linewidth = 0.35, linetype = "dashed") +
+  geom_point(data = occ, aes(LON, LAT), size = 0.35, colour = CFF_CAT[["aqua"]], alpha = 0.7) +
+  geom_sf(data = site, shape = 21, size = 1.4, fill = CFF_CAT[["yellow"]], colour = "black", stroke = 0.3) +
   facet_wrap(~ panel, ncol = 4, drop = FALSE) +
   coord_sf(xlim = bb[c("xmin", "xmax")], ylim = bb[c("ymin", "ymax")], expand = FALSE) +
   labs(x = NULL, y = NULL, title = "FIA plot records (2012–present) against Little's mapped ranges",

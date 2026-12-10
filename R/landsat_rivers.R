@@ -30,6 +30,7 @@
 ## Outputs (data/bigbend/): bb_pixel_trends.csv, bb_bins.csv, bb_gradient_tests.csv, bb_zone_series.csv,
 ## bb_sensor_offsets.csv, bb_transect_concordance.csv; figure cff_outputs/landsat/fL9_bigbend_rivers.png.
 suppressPackageStartupMessages({ library(data.table); library(ggplot2); library(patchwork) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 source(file.path("R", "landsat_screen.R"))
 set.seed(20261210)
 nperm <- as.integer(Sys.getenv("CFF_N_PERM", "999")); strict <- Sys.getenv("CFF_BB_CLASS") == "strict"
@@ -134,11 +135,11 @@ fwrite(zs, file.path(od, paste0("bb_zone_series", tag, ".csv")))
 ## ---- figure (default and C-CAP runs) ----
 if (tag %in% c("", "_ccap")) {
   cls_lab <- if (tag == "") "LCMAP 1996 wetland" else "C-CAP 1996 palustrine forested / scrub-shrub wetland"
-  cols <- c("0-10 km" = "#b2182b", "10-25 km" = "#ef8a62", "25-40 km" = "#4393c3")
+  cols <- c("0-10 km" = CFF_CAT[["aqua"]], "10-25 km" = CFF_CAT[["orange"]], "25-40 km" = CFF_CAT[["blue"]])
   b1 <- bins[index == "ndmi" & response == "slope_1996_2017"][, river := factor(river, rv_lev)]
   ga <- ggplot(b1, aes(km + 0.5, slope)) + geom_hline(yintercept = 0, colour = "grey60") +
     geom_vline(xintercept = 40, colour = "grey85", linetype = 3) +
-    geom_point(size = 0.8, colour = "#2b6a99", alpha = 0.7) + geom_smooth(method = "loess", formula = y ~ x, span = 0.5, se = FALSE, colour = "#8c510a", linewidth = 0.6) +
+    geom_point(size = 0.8, colour = CFF_CAT[["blue"]], alpha = 0.7) + geom_smooth(method = "loess", formula = y ~ x, span = 0.5, se = FALSE, colour = CFF_INK, linewidth = 0.6) +
     facet_wrap(~ river, nrow = 1, scales = "free_x") +
     labs(x = "River km from the mouth (NHDPlus HR)", y = "NDMI trend 1996-2017\n(per decade, 1 km bin median)",
          title = paste0("a  Along-river canopy trend in floodplain-forest pixels (", cls_lab, ", <= 2.9 m above the channel)")) +
@@ -156,7 +157,7 @@ if (tag %in% c("", "_ccap")) {
     geom_errorbarh(aes(xmin = null_lo, xmax = null_hi), height = 0.15, colour = "grey65") +
     geom_point(aes(colour = index), size = 2) +
     scale_y_continuous(breaks = seq_along(levels(g3$river)), labels = levels(g3$river), expand = expansion(add = 0.4)) +
-    scale_colour_manual(values = c(ndmi = "#2b6a99", evi = "#8c510a"), name = NULL) + facet_wrap(~ response, nrow = 1) +
+    scale_colour_manual(values = CFF_INDEX[c("ndmi", "evi")], name = NULL) + facet_wrap(~ response, nrow = 1) +
     labs(x = "Spearman of 1 km bin slope with river km, 0-40 km (positive: more decline toward the mouth; grey: 95% of 5 km block-permutation null)", y = NULL,
          title = "c  Along-river gradient per river") + theme_classic(8) + theme(strip.background = element_blank(), legend.position = "top")
   ggsave(file.path(fd, paste0("fL9_bigbend_rivers", tag, ".png")), ga / gb / gc + plot_layout(heights = c(1, 1, 1.2)), width = 12, height = 10, dpi = 200)

@@ -38,6 +38,20 @@
 ##      both levels), with null: transects permuted among reaches;
 ##    - distance decay: pairwise 1 - C_q2 against |difference in rkm| (Mantel,
 ##      permutation of site positions).
+##    Spatial autocorrelation: neighbouring transects are not independent, and the
+##    permutation nulls above assume they are. Each test is repeated with a null
+##    that keeps the along-river structure:
+##    - alpha ~ rkm: GLS with exponential correlation in rkm plus a nugget (range and
+##      nugget by ML; KI/KN at one position), slope p and the likelihood ratio against
+##      independence; and a cyclic shift of the site order (alpha values moved along
+##      the river as a block, wrapped at the ends, both directions: 22 arrangements,
+##      two-sided; the reversed order gives -rho exactly, so p >= 2/22 = 0.09);
+##    - between-reach beta: against every split of the rkm-ordered sites into 3
+##      contiguous groups (45 splits; p = share of splits with beta >= Light's
+##      reaches, >= 1/45 = 0.022), i.e. are Light's reach boundaries special among
+##      boundaries a gradient alone would give?
+##    - Mantel: cyclic shifts of the site order, forward only (a reversed order keeps the distances; 11
+##      arrangements, one-sided, p >= 1/11 = 0.09).
 ##
 ##  Part 3, the 12 transects in 1996 and a 2017 resurvey: the known cohort at MS, TK and LK (our trees;
 ##    survivors, CFF_DIV_P3_RECRUITS=TRUE adds recruits) and a projected cohort elsewhere (Light's 1996 trees
@@ -56,7 +70,8 @@
 ##  Run:     Rscript R/diversity_partition.R   (CFF_N_BOOT, default 999;
 ##           CFF_N_PERM, default 999; ~3 min)
 ## =============================================================================
-suppressPackageStartupMessages({ library(ggplot2); library(patchwork) })
+suppressPackageStartupMessages({ library(ggplot2); library(patchwork); library(nlme) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 set.seed(20261210)
 n_boot <- as.integer(Sys.getenv("CFF_N_BOOT", "999")); n_perm <- as.integer(Sys.getenv("CFF_N_PERM", "999"))
 n_draw <- as.integer(Sys.getenv("CFF_DIV_DRAWS", "200")); n_draw_inner <- 20   # draws inside bootstrap / permutation loops
@@ -93,6 +108,21 @@ partition2 <- function(M, grp, q) {
   a2 <- partition(G, q)[["alpha"]]; g <- partition(G, q)[["gamma"]]
   c(alpha = a1, beta_within = a2 / a1, beta_between = g / a2, gamma = g)
 }
+## spatial nulls along the river (sites in rkm order): all splits into k contiguous groups, and cyclic shifts
+## of the order (both directions; the identity is the first)
+contig_splits <- function(n, k = 3) { cuts <- combn(n - 1, k - 1)
+  lapply(seq_len(ncol(cuts)), function(j) findInterval(seq_len(n), cuts[, j] + 1) + 1) }
+cyc_shifts <- function(n) c(lapply(0:(n - 1), function(s) ((seq_len(n) - 1 + s) %% n) + 1),
+                            lapply(0:(n - 1), function(s) ((n - seq_len(n) + s) %% n) + 1))
+## alpha ~ rkm by GLS: independent vs exponential correlation in rkm with a nugget (ML)
+gls_rkm <- function(h, x) { d <- data.frame(h = h, x = x, pos = x + seq_along(x) * 1e-3)   # tied rkm kept apart by 1 m
+  g0 <- gls(h ~ x, d, method = "ML")
+  g1 <- tryCatch(gls(h ~ x, d, correlation = corExp(c(10, 0.2), form = ~ pos, nugget = TRUE), method = "ML"), error = function(e) NULL)
+  sl <- function(g) summary(g)$tTable["x", c("Value", "p-value")]
+  c(gls_slope = sl(if (is.null(g1)) g0 else g1)[[1]], gls_p = sl(if (is.null(g1)) g0 else g1)[[2]], gls_indep_p = sl(g0)[[2]],
+    gls_range_km = if (is.null(g1)) NA else coef(g1$modelStruct$corStruct, unconstrained = FALSE)[["range"]],
+    gls_nugget = if (is.null(g1)) NA else coef(g1$modelStruct$corStruct, unconstrained = FALSE)[["nugget"]],
+    gls_lr_p = if (is.null(g1)) NA else anova(g0, g1)$`p-value`[2]) }
 
 ## ============================== Part 1: three sites ===============================
 tr <- read.csv(file.path("data", "trees.csv"), stringsAsFactors = FALSE)
@@ -177,21 +207,35 @@ nL <- as.integer(Sys.getenv("CFF_DIV_N12", min(rowSums(ML))))
 cat(sprintf("\nPart 2: %d sites (KN and KI pooled), stems %s; rarefied to %d\n", nrow(ML),
             paste(sites, rowSums(ML), collapse = ", "), nL))
 
-part2 <- list(); site2 <- list(); pairs2 <- list()
+part2 <- list(); site2 <- list(); pairs2 <- list(); spat2 <- list()
+CS <- contig_splits(length(sites)); SH <- cyc_shifts(length(sites))
+stopifnot(all(diff(rkm[sites]) <= 0), all(rle(reach[sites])$lengths == table(reach)[unique(reach[sites])]))   # reaches contiguous
 for (q in Q) {
-  ## whole set and the reach hierarchy, averaged over draws
+  ## whole set and the reach hierarchy, averaged over draws (with every contiguous split on the same draws)
   r <- replicate(n_draw, { R <- rare_M(ML, nL); c(partition(R, q), partition2(R, reach, q)[c("beta_within", "beta_between")],
-                                                   setNames(apply(R, 1, hill, q = q), sites)) })
+                                                   setNames(apply(R, 1, hill, q = q), sites),
+                                                   setNames(sapply(CS, function(g) partition2(R, g, q)[["beta_between"]]), paste0("cs", seq_along(CS)))) })
   est <- rowMeans(r)
   pn <- replicate(n_perm, { R <- rare_M(ML, nL); partition2(R, sample(reach), q)[["beta_between"]] })
+  bcs <- est[paste0("cs", seq_along(CS))]
+  p_contig <- mean(bcs >= est[["beta_between"]] - 1e-12)
   part2[[length(part2) + 1]] <- data.frame(part = "12 transects 1996", q = q, survey = "1996",
     statistic = c("alpha", "beta", "gamma", "dissim", "beta_within_reach", "beta_between_reach"),
     estimate = est[c("alpha", "beta", "gamma", "dissim", "beta_within", "beta_between")],
     lo95 = NA, hi95 = NA, p_null = c(NA, NA, NA, NA, NA, (1 + sum(pn >= est[["beta_between"]])) / (n_perm + 1)),
-    null_mean = c(NA, NA, NA, NA, NA, mean(pn)), row.names = NULL)
+    null_mean = c(NA, NA, NA, NA, NA, mean(pn)),
+    p_contig = c(NA, NA, NA, NA, NA, p_contig), contig_mean = c(NA, NA, NA, NA, NA, mean(bcs)), row.names = NULL)
   ## alpha vs rkm
   h <- est[sites]; rho <- cor(h, rkm[sites], method = "spearman")
   pr <- (1 + sum(abs(replicate(n_perm, cor(sample(h), rkm[sites], method = "spearman"))) >= abs(rho))) / (n_perm + 1)
+  rho_sh <- sapply(SH, function(o) cor(h[o], rkm[sites], method = "spearman"))
+  gl <- gls_rkm(h, rkm[sites])
+  best <- which.max(bcs)
+  spat2[[length(spat2) + 1]] <- data.frame(q = q, rho_alpha_rkm = rho, p_alpha_rkm_perm = pr,
+    p_alpha_rkm_shift = mean(abs(rho_sh) >= abs(rho) - 1e-12), t(gl),
+    beta_between_reach = est[["beta_between"]], p_between_perm = (1 + sum(pn >= est[["beta_between"]])) / (n_perm + 1),
+    p_between_contig = p_contig, contig_rank = sum(bcs > est[["beta_between"]] + 1e-12) + 1, n_contig = length(CS),
+    best_split = paste(tapply(sites, CS[[best]], paste, collapse = " "), collapse = " | "), best_split_beta = bcs[[best]], row.names = NULL)
   site2[[length(site2) + 1]] <- data.frame(part = "12 transects 1996", site = sites, transect = sites, q = q, survey = "1996",
     hill_rarefied = h, lo95 = NA, hi95 = NA, hill_observed = apply(ML, 1, hill, q = q), stems = rowSums(ML),
     rkm = rkm[sites], reach = reach[sites], rho_alpha_rkm = rho, p_alpha_rkm = pr, row.names = NULL)
@@ -203,10 +247,16 @@ for (q in Q) {
   Dm <- matrix(0, length(sites), length(sites)); Dm[t(cmb)] <- dpair; Dm <- Dm + t(Dm)
   mantel_r <- cor(dpair, dk, method = "spearman")
   pm <- (1 + sum(replicate(n_perm, { o <- sample(length(sites)); cor(Dm[cbind(o[cmb[1, ]], o[cmb[2, ]])], dk, method = "spearman") }) >= mantel_r)) / (n_perm + 1)
+  mr_sh <- sapply(SH[seq_along(sites)], function(o) cor(Dm[cbind(o[cmb[1, ]], o[cmb[2, ]])], dk, method = "spearman"))
+  spat2[[length(spat2)]]$mantel_rho <- mantel_r; spat2[[length(spat2)]]$mantel_p_perm <- pm
+  spat2[[length(spat2)]]$mantel_p_shift <- mean(mr_sh >= mantel_r - 1e-12)
   pairs2[[length(pairs2) + 1]] <- data.frame(q = q, site_1 = sites[cmb[1, ]], site_2 = sites[cmb[2, ]], d_rkm = dk,
     dissim = dpair, same_reach = reach[sites][cmb[1, ]] == reach[sites][cmb[2, ]], mantel_rho = mantel_r, mantel_p = pm, row.names = NULL)
 }
-part2 <- do.call(rbind, part2); site2 <- do.call(rbind, site2); pairs2 <- do.call(rbind, pairs2)
+part2 <- do.call(rbind, part2); site2 <- do.call(rbind, site2); pairs2 <- do.call(rbind, pairs2); spat2 <- do.call(rbind, spat2)
+cat("\nPart 2, spatial nulls (GLS with along-river correlation; cyclic shifts; contiguous reach splits):\n")
+print(spat2, digits = 3, row.names = FALSE)
+write.csv(spat2, file.path("data", "diversity_spatial.csv"), row.names = FALSE)
 obs2 <- do.call(rbind, lapply(Q, function(q) data.frame(part = "12 transects 1996 (observed)", q = q, survey = "1996",
   statistic = names(partition(ML, q)), estimate = partition(ML, q))))
 cat("\nPart 2, rarefied partition (beta between reaches: null = transects permuted among reaches):\n")
@@ -256,9 +306,10 @@ if (file.exists(sim_f)) {
       pd <- apply(cmb, 2, function(k) partition(R[k, ], q)[["dissim"]])
       c(setNames(c(pt, p2[c("beta_within", "beta_between")], cor(h, rkm[sites], method = "spearman"),
                    cor(pd, dk, method = "spearman"), mean(pd[reach[sites][cmb[1, ]] != reach[sites][cmb[2, ]]]),
-                   partition2(R, sample(reach), q)[["beta_between"]]),
+                   partition2(R, sample(reach), q)[["beta_between"]],
+                   mean(sapply(CS, function(g) partition2(R, g, q)[["beta_between"]]) >= p2[["beta_between"]] - 1e-12)),
                  paste0("q", q, "_", c("alpha", "beta", "gamma", "dissim", "beta_within_reach", "beta_between_reach",
-                                        "rho_alpha_rkm", "mantel_rho", "dissim_between_reach", "null_beta_between"))),
+                                        "rho_alpha_rkm", "mantel_rho", "dissim_between_reach", "null_beta_between", "contig_share"))),
         setNames(h, paste0("q", q, "_site_", sites))) })) })
     rowMeans(r)
   }
@@ -277,7 +328,7 @@ if (file.exists(sim_f)) {
   i2 <- sample(n_sims3, n0, replace = TRUE); H <- S2[i2, ] - S0      # hydro-spatial term: with minus without
   i3 <- sample(n_sims3, n0, replace = TRUE); R3 <- S2[i3, ] - SR     # selective term: projected minus random deaths
   stat_cols <- grep("_site_", colnames(S1), invert = TRUE, value = TRUE)
-  stat_cols <- stat_cols[!grepl("null_beta", stat_cols)]
+  stat_cols <- stat_cols[!grepl("null_beta|contig_share", stat_cols)]
   part3 <- do.call(rbind, lapply(stat_cols, function(k) {
     q <- as.integer(sub("^q(\\d)_.*", "\\1", k)); st <- sub("^q\\d_", "", k)
     rbind(data.frame(q = q, statistic = st, survey = "1996", t(qs(S1[, k]))),
@@ -289,10 +340,12 @@ if (file.exists(sim_f)) {
           data.frame(q = q, statistic = st, survey = "selective term (projected minus random)", t(qs(R3[, k]))))
   }))
   ## between-reach beta against transects permuted among reaches (null draws pooled over draws)
-  part3$p_null <- NA_real_
+  part3$p_null <- NA_real_; part3$p_contig <- NA_real_
   for (q in Q) for (sv in c("1996", "2017 projected")) { SS <- if (sv == "1996") S1 else S2
     i <- part3$q == q & part3$statistic == "beta_between_reach" & part3$survey == sv
-    part3$p_null[i] <- (1 + sum(SS[, paste0("q", q, "_null_beta_between")] >= part3$est[i])) / (nrow(SS) + 1) }
+    part3$p_null[i] <- (1 + sum(SS[, paste0("q", q, "_null_beta_between")] >= part3$est[i])) / (nrow(SS) + 1)
+    ## contiguous-split null: share of the 45 splits with between-group beta >= the reaches', averaged over draws
+    part3$p_contig[i] <- mean(SS[, paste0("q", q, "_contig_share")]) }
   part3$share_draws_below0 <- ifelse(part3$survey %in% c("change", "hydroperiod term (with minus without)", "selective term (projected minus random)"),
     sapply(seq_len(nrow(part3)), function(j) { M <- switch(substr(part3$survey[j], 1, 1), c = D, h = H, s = R3, D)
       mean(M[, paste0("q", part3$q[j], "_", part3$statistic[j])] < 0) }), NA)
@@ -315,14 +368,15 @@ if (file.exists(sim_f)) {
   cat("\nPart 3, partition (mean and 95% interval over projection draws):\n")
   print(transform(part3[, 1:7], est = signif(est, 3), lo95 = signif(lo95, 3), hi95 = signif(hi95, 3)), row.names = FALSE)
   cat("\nPart 3, between-reach beta vs transects permuted among reaches:\n")
-  print(part3[!is.na(part3$p_null), c("q", "survey", "est", "p_null")], digits = 3, row.names = FALSE)
+  print(part3[!is.na(part3$p_null), c("q", "survey", "est", "p_null", "p_contig")], digits = 3, row.names = FALSE)
   cat("\nPart 3, per-site alpha:\n"); print(site3, digits = 3, row.names = FALSE)
   cat("\nPart 3, Spearman of per-site alpha change with hydroperiod and rkm (over draws):\n"); print(hp_rho, digits = 2, row.names = FALSE)
 }
 
 ## ---- write -------------------------------------------------------------------
-part <- rbind(part1, transform(obs1, lo95 = NA, hi95 = NA, p_null = NA, null_mean = NA), part2,
-              transform(obs2, lo95 = NA, hi95 = NA, p_null = NA, null_mean = NA))
+part <- rbind(transform(part1, p_contig = NA, contig_mean = NA),
+              transform(obs1, lo95 = NA, hi95 = NA, p_null = NA, null_mean = NA, p_contig = NA, contig_mean = NA), part2,
+              transform(obs2, lo95 = NA, hi95 = NA, p_null = NA, null_mean = NA, p_contig = NA, contig_mean = NA))
 part$n_rarefied <- ifelse(grepl("observed", part$part), NA, ifelse(part$part == "three sites", n3, nL))
 write.csv(part, file.path("data", "diversity_partition.csv"), row.names = FALSE)
 site1$rkm <- c(MS = 42.5, TK = 19.8, LK = 5.1)[site1$site]; site1$reach <- NA; site1$rho_alpha_rkm <- NA; site1$p_alpha_rkm <- NA
@@ -331,8 +385,8 @@ write.csv(pairs2, file.path("data", "diversity_pairs.csv"), row.names = FALSE)
 
 ## ---- figure ------------------------------------------------------------------
 qlab <- c(`0` = "q = 0 (richness)", `1` = "q = 1 (exp Shannon)", `2` = "q = 2 (inverse Simpson)")
-RCOL <- c(riverine = "#257de0", `upper tidal` = "#f47230", `lower tidal` = "#00b894")
-SVC <- c(`1996` = "#8c8c8c", resurvey = "#257de0")
+RCOL <- CFF_REACH
+SVC <- c(`1996` = CFF_REF, resurvey = CFF_CAT[["blue"]])
 th <- theme_minimal(base_size = 10) + theme(panel.grid.minor = element_blank(), strip.text = element_text(face = "bold"),
   plot.title = element_text(face = "bold", size = 10.5), legend.position = "top")
 d1 <- site1[site1$survey != "change", ]; d1$survey <- ifelse(d1$survey == "t1", "1996", "resurvey")
@@ -358,7 +412,7 @@ gC <- ggplot(d2, aes(rkm, hill_rarefied, colour = reach)) + geom_point(size = 2.
   labs(x = "River km (coast right)", y = sprintf("Alpha (Hill number, %d stems)", nL), tag = "C",
        title = "Alpha along the river, Light et al.'s 12 transects in 1996 (KN and KI pooled)") + th
 gD <- ggplot(pairs2, aes(d_rkm, dissim, colour = same_reach)) + geom_point(size = 1.6, alpha = 0.8) +
-  facet_wrap(~ q, labeller = as_labeller(qlab)) + scale_colour_manual(values = c(`TRUE` = "#257de0", `FALSE` = "#8c8c8c"),
+  facet_wrap(~ q, labeller = as_labeller(qlab)) + scale_colour_manual(values = c(`TRUE` = CFF_CAT[["blue"]], `FALSE` = CFF_REF),
   labels = c(`TRUE` = "same reach", `FALSE` = "different reaches"), name = NULL) +
   labs(x = "Distance along the river (km)", y = "Pairwise dissimilarity (1 - C_qN, N = 2)", tag = "D",
        title = "Distance decay of composition between transects, 1996") + th
@@ -375,7 +429,7 @@ if (exists("part3")) {
   write.csv(part3, file.path("data", paste0("diversity_projected_partition", sfx3, ".csv")), row.names = FALSE)
   write.csv(site3, file.path("data", paste0("diversity_projected_sites", sfx3, ".csv")), row.names = FALSE)
   write.csv(hp_rho, file.path("data", paste0("diversity_projected_hydro", sfx3, ".csv")), row.names = FALSE)
-  SVC2 <- c(`1996` = "#8c8c8c", `2017 projected` = "#257de0")
+  SVC2 <- c(`1996` = CFF_REF, `2017 projected` = CFF_CAT[["blue"]])
   d3 <- rbind(data.frame(site3[, c("q", "site", "rkm", "cohort")], survey = "1996", alpha = site3$alpha_1996, lo = NA, hi = NA),
               data.frame(site3[, c("q", "site", "rkm", "cohort")], survey = "2017 projected", alpha = site3$alpha_2017,
                          lo = site3$alpha_2017_lo, hi = site3$alpha_2017_hi))
@@ -400,8 +454,8 @@ if (exists("part3")) {
   hB <- ggplot(bb, aes(statistic, est, colour = survey)) + geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.4) +
     geom_pointrange(aes(ymin = lo95, ymax = hi95), position = position_dodge(0.6), size = 0.3, linewidth = 0.6) +
     facet_wrap(~ q, scales = "free_y", labeller = as_labeller(qlab)) +
-    scale_colour_manual(values = c(`change 1996 to 2017` = "#257de0", `due to which trees die` = "#00b894",
-                                   `due to the hydroperiod term` = "#f47230"), name = NULL) +
+    scale_colour_manual(values = c(`change 1996 to 2017` = CFF_CAT[["blue"]], `due to which trees die` = CFF_CAT[["aqua"]],
+                                   `due to the hydroperiod term` = CFF_CAT[["orange"]]), name = NULL) +
     labs(x = NULL, y = "Difference (% of the 1996 value)", tag = "B",
          title = "Change in the partition; parts due to selective mortality and to tree-level hydroperiod") + th +
     theme(axis.text.x = element_text(angle = 25, hjust = 1))

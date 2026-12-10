@@ -79,7 +79,10 @@ fit_m <- function(f, d) glmmTMB(f, family = binomial(link = "cloglog"), data = d
 ## (CFF_GROW_DISP=size, default; residual spread falls with tree size, DHARMa),
 ## fitted from the constant-scale fit's estimates; "const" restores one scale, and
 ## a size-scale fit that does not converge falls back to it.
-grow_disp <- Sys.getenv("CFF_GROW_DISP", "size"); stopifnot(grow_disp %in% c("size", "const"))
+## No site term in the scale: it gains nothing here (dAIC +0.2 against ~ log DBH, LRT p 0.15) and a projection to
+## the nine unsurveyed transects could not carry it, so "auto" and "transect" (workflow options) mean "size".
+grow_disp <- Sys.getenv("CFF_GROW_DISP", "size"); stopifnot(grow_disp %in% c("auto", "size", "transect", "const"))
+if (grow_disp != "const") grow_disp <- "size"
 fit_g <- function(f, d) { d <- d[!is.na(d$g), ]; m0 <- glmmTMB(f, data = d, family = t_family())
   if (grow_disp == "const") return(m0)
   st <- list(beta = fixef(m0)$cond, theta = getME(m0, "theta"), psi = m0$fit$par[names(m0$fit$par) == "psi"],

@@ -3,6 +3,7 @@
 ## (block bootstrap; block random effects in the tree-level models); Little range position joined from R/build_range_maps.R.
 ## Run from the repository root: Rscript R/species_demography.R [out_dir = cff_outputs/species_demog] [ranges_dir = cff_outputs/ranges]
 suppressPackageStartupMessages({ library(ggplot2); library(ggrepel); library(cluster) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 arg <- function(i, def) { a <- commandArgs(TRUE); if (length(a) >= i && nzchar(a[i])) a[i] else def }
 NMIN <- 10; rdir <- arg(2, "cff_outputs/ranges")
 out <- arg(1, "cff_outputs/species_demog"); dir.create(out, showWarnings = FALSE, recursive = TRUE)
@@ -12,8 +13,8 @@ lev <- c("Upper", "Middle", "Lower"); code <- c(Upper = "MS", Middle = "TK", Low
 rkm_t <- c(Upper = 42.5, Middle = 19.8, Lower = 5.1)
 Tint <- c(Upper = 21, Middle = 23, Lower = 21)
 area <- c(Upper = 0.607, Middle = 0.206, Lower = 0.146)
-TCOL <- c(Upper = "#f47230", Middle = "#00b894", Lower = "#257de0"); TSHP <- c(Upper = 17, Middle = 16, Lower = 15)
-DIV <- c("#b2182b", "#ef8a62", "#efefef", "#67a9cf", "#2166ac")
+TCOL <- CFF_TRANSECT; TSHP <- c(Upper = 17, Middle = 16, Lower = 15)
+DIV <- CFF_DIV5
 sp_name <- c(acerub="Acer rubrum", frapro="Fraxinus profunda", nysbif="Nyssa biflora", quelau="Quercus laurifolia",
   taxdis="Taxodium distichum", ulmame="Ulmus americana", betnig="Betula nigra", caraqu="Carya aquatica",
   cepocc="Cephalanthus occidentalis", fracar="Fraxinus caroliniana", gleaqu="Gleditsia aquatica", plaaqu="Planera aquatica",
@@ -156,28 +157,40 @@ ts <- tt[tt$status == "survivor", ]; ts$g <- log(ts$dbh2 / ts$dbh1) / Tint[as.ch
 ## Student t errors: growth residuals are heavy-tailed. The t scale is log-linear in log DBH
 ## (CFF_GROW_DISP=size, default; residual spread falls with tree size), fitted from the
 ## constant-scale fit's estimates; "const" restores one scale. All four models share the structure.
-grow_disp <- Sys.getenv("CFF_GROW_DISP", "size"); stopifnot(grow_disp %in% c("size", "const"))
+## A transect term in the scale (~ ld_c + transect; DHARMa: residual variance differs among transects) is fitted
+## on the main-effects model; "auto" (default) gives all four models that scale where it gains > 2 AIC there,
+## "transect" always, "size" never.
+grow_disp <- Sys.getenv("CFF_GROW_DISP", "auto"); stopifnot(grow_disp %in% c("auto", "size", "transect", "const"))
 ts$ld_c <- log(ts$dbh1) - mean(log(ts$dbh1))
+disp_g <- ~ ld_c
 fitg <- function(f, psi0 = NULL, slope0 = 0, lrt_only = FALSE) {
   m0 <- glmmTMB(f, data = ts, family = t_family(), start = if (!is.null(psi0)) list(psi = psi0))
   if (grow_disp == "const") return(m0)
   st <- list(beta = fixef(m0)$cond, theta = getME(m0, "theta"), psi = m0$fit$par[names(m0$fit$par) == "psi"],
-             betad = c(unname(fixef(m0)$disp), slope0))
+             betad = c(unname(fixef(m0)$disp), slope0, rep(0, ncol(model.matrix(disp_g, ts)) - 2)))
   ## models used only in likelihood-ratio tests may sit on a boundary (block SD -> 0, Hessian not positive definite)
   ok <- function(m) !is.null(m) && m$fit$convergence == 0 && (lrt_only || isTRUE(m$sdr$pdHess))
-  m1 <- tryCatch(suppressWarnings(glmmTMB(f, data = ts, family = t_family(), dispformula = ~ ld_c, start = st)), error = function(e) NULL)
-  if (!ok(m1)) m1 <- tryCatch(suppressWarnings(glmmTMB(f, data = ts, family = t_family(), dispformula = ~ ld_c, start = st,
+  m1 <- tryCatch(suppressWarnings(glmmTMB(f, data = ts, family = t_family(), dispformula = disp_g, start = st)), error = function(e) NULL)
+  if (!ok(m1)) m1 <- tryCatch(suppressWarnings(glmmTMB(f, data = ts, family = t_family(), dispformula = disp_g, start = st,
     control = glmmTMBControl(optimizer = optim, optArgs = list(method = "BFGS", maxit = 1e4)))), error = function(e) NULL)
   if (!ok(m1)) stop("size-dependent t scale failed for ", deparse(f), if (!is.null(m1)) sprintf(" (convergence %d, pdHess %s, block SD %.2g)", m1$fit$convergence, m1$sdr$pdHess, attr(VarCorr(m1)$cond$block, "stddev")))
   m1 }
 g0 <- fitg(g ~ species + transect + (1 | block))
+grow_scale_transect <- c(dAIC = NA, p = NA)
+if (grow_disp %in% c("auto", "transect")) {
+  disp_g <- ~ ld_c + transect
+  g0t <- tryCatch(fitg(g ~ species + transect + (1 | block), slope0 = fixef(g0)$disp[["ld_c"]]), error = function(e) NULL)
+  if (!is.null(g0t)) grow_scale_transect <- c(dAIC = AIC(g0t) - AIC(g0), p = lrt(g0, g0t)[["p"]])
+  cat(sprintf("growth t scale + transect: dAIC %.1f against ~ log DBH (LRT p %.3g)\n", grow_scale_transect[["dAIC"]], grow_scale_transect[["p"]]))
+  if (!is.null(g0t) && (grow_disp == "transect" || grow_scale_transect[["dAIC"]] < -2)) { g0 <- g0t; cat("  kept: all four growth models use scale ~ log DBH + transect\n") } else disp_g <- ~ ld_c
+}
 ## the interaction design is rank-deficient (only Taxodium at Upper); from the default start the t fit fails, so start
 ## its degrees of freedom at the main-effects fit's
 g1 <- fitg(g ~ species * transect + (1 | block), psi0 = g0$fit$par[names(g0$fit$par) == "psi"])
 stopifnot(isTRUE(g1$sdr$pdHess))
 sl0 <- fixef(g0)$disp[["ld_c"]]   # the reduced models start their scale slope at the main-effects fit's
 gT <- fitg(g ~ transect + (1 | block), slope0 = sl0, lrt_only = TRUE); gS <- fitg(g ~ species + (1 | block), slope0 = sl0, lrt_only = TRUE)
-if (grow_disp == "size") { b <- summary(g0)$coefficients$disp["ld_c", ]
+if (grow_disp != "const") { b <- summary(g0)$coefficients$disp["ld_c", ]
   cat(sprintf("growth t scale ~ log DBH: %.3f per unit (SE %.3f)\n", b[1], b[2])) }
 grow_tests <- rbind(species_given_transect = lrt(gT, g0), transect_given_species = lrt(gS, g0), interaction = lrt(g0, g1))
 cat("tree-level mortality (", nrow(tt), "stems)\n"); print(round(mort_tests, 4)); cat("tree-level growth\n"); print(round(grow_tests, 4))
@@ -257,7 +270,7 @@ kp <- (2:5)[which.max(skp)]; pp_df$pgroup <- cutree(hp, kp)
 cat("projected: k =", kp, " ARI with flood score", round(adj_rand(pp_df$pgroup, pp_df$flood), 2), "\n"); print(pp_df)
 
 saveRDS(list(pops = pops, rng = rng, lsh = lsh, rk = rk, co = co, hc = hc, k = k, sk = sk, null_sil = null_sil, p_struct = p_struct,
-             ari = ari, gm = gm, mort_tests = mort_tests, grow_tests = grow_tests, mort_all = mort_all, cl_ok = cl_ok, grp = grp, vp = vp, p_sp = p_sp, p_tt = p_tt, obsF = obsF, multi = multi, rho_pos = rho_pos, p_pos = p_pos,
+             ari = ari, gm = gm, mort_tests = mort_tests, grow_tests = grow_tests, grow_scale_transect = grow_scale_transect, mort_all = mort_all, cl_ok = cl_ok, grp = grp, vp = vp, p_sp = p_sp, p_tt = p_tt, obsF = obsF, multi = multi, rho_pos = rho_pos, p_pos = p_pos,
              rho_cen = rho_cen, p_cen = p_cen, fs = fs, pp_df = pp_df, rp = rp, edge_mort = edge_mort, rare_tab = rare_tab,
              p_rare_edge = p_rare_edge, w_obs = w_obs, NMIN = NMIN), file.path(out, "demog.rds"))
 write.csv(pops, file.path(out, "population_demography.csv"), row.names = FALSE)

@@ -206,7 +206,10 @@ for (nm in names(M)) { m <- M[[nm]]$fit; fam <- family(m)$family; fr <- M[[nm]]$
   if (fam == "nbinom2") alt[["Poisson"]] <- list(f = f, fam = poisson(), disp = ~1)
   if (fam == "t") {
     alt[["Gaussian"]] <- list(f = f, fam = gaussian(), disp = ~1)
-    if (!is.na(sv)) alt[["Student t, scale ~ size"]] <- list(f = f, fam = t_family(), disp = as.formula(paste("~", sv))) }
+    if (!is.na(sv)) alt[["Student t, scale ~ size"]] <- list(f = f, fam = t_family(), disp = as.formula(paste("~", sv)))
+    tv <- intersect(c("transect", "site"), names(fr))[1]
+    if (!is.na(sv) && !is.na(tv) && !grepl(tv, deparse1(m$modelInfo$allForm$dispformula)))
+      alt[["Student t, scale ~ size + transect"]] <- list(f = f, fam = t_family(), disp = as.formula(paste("~", sv, "+", tv))) }
   if (fam == "gaussian") {
     if (!is.na(sv)) alt[["variance ~ size"]] <- list(f = f, fam = gaussian(), disp = as.formula(paste("~", sv)))
     alt[["Student t"]] <- list(f = f, fam = t_family(), disp = ~1) }

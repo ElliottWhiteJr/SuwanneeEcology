@@ -26,6 +26,7 @@
 ##          cff_outputs/landsat/fL7_timing.png
 
 suppressPackageStartupMessages({ library(data.table); library(ggplot2); library(patchwork) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 dd <- "data/landsat"; fd <- "cff_outputs/landsat"; raw <- file.path("data", "raw_gage")
 dir.create(fd, showWarnings = FALSE, recursive = TRUE)
 nperm <- as.integer(Sys.getenv("CFF_N_PERM", "999")); nboot <- as.integer(Sys.getenv("CFF_N_BOOT", "999"))
@@ -227,37 +228,36 @@ print(dcast(st, transect + rkm ~ index + driver, value.var = "p")[order(-rkm)], 
 cat("\n== breaks (NDMI) ==\n"); print(br[index == "ndmi"][order(type, -rkm)], digits = 3)
 
 ## ---- figure -------------------------------------------------------------------------------
-pal_t <- setNames(colorRampPalette(c("#2b6a99", "#9bb7cc", "#d9b48f", "#8c510a"))(length(lev)), lev)
 dry <- drv[qz < -1, year]
 ga <- ggplot(drv, aes(year, qz)) + geom_col(aes(fill = qz < -1), width = 0.8) +
-  scale_fill_manual(values = c(`TRUE` = "#b2702d", `FALSE` = "#9aa9b6"), guide = "none") +
+  scale_fill_manual(values = c(`TRUE` = CFF_CAT[["orange"]], `FALSE` = "#c2c2c2"), guide = "none") +
   geom_vline(xintercept = c(2016.67, 2023.66), linetype = 2, colour = "grey30") +
   annotate("text", x = c(2016.67, 2023.66), y = max(drv$qz) * 0.95, label = c("Hermine", "Idalia"), hjust = 1.05, size = 3) +
   labs(x = NULL, y = "Water-year discharge (SD)", title = "a  Wilcox discharge, water year (Oct-Sep), vs 1932-1994") + theme_classic(10)
 f <- ser[index == "ndmi"][, transect := factor(transect, levels = lev)]
 fb <- br[index == "ndmi" & type == "hinge" & dBIC_vs_linear < -2][, transect := factor(transect, levels = lev)]
 gb <- ggplot(f, aes(year, anom)) +
-  annotate("rect", xmin = dry - 0.5, xmax = dry + 0.5, ymin = -Inf, ymax = Inf, fill = "#f1e1cf") +
-  geom_vline(xintercept = 2016.67, linetype = 2, colour = "#8c510a", linewidth = 0.4) +
-  geom_vline(xintercept = 2023.66, linetype = 2, colour = "#5e3c99", linewidth = 0.4) +
+  annotate("rect", xmin = dry - 0.5, xmax = dry + 0.5, ymin = -Inf, ymax = Inf, fill = CFF_WASH_WARM) +
+  geom_vline(xintercept = 2016.67, linetype = 2, colour = CFF_CAT[["orange"]], linewidth = 0.4) +
+  geom_vline(xintercept = 2023.66, linetype = 2, colour = CFF_CAT[["blue"]], linewidth = 0.4) +
   geom_hline(yintercept = 0, colour = "grey70") + geom_line(colour = "grey30", linewidth = 0.4) + geom_point(size = 0.7) +
-  geom_rect(data = fb, aes(xmin = lo90, xmax = hi90, ymin = -Inf, ymax = Inf), inherit.aes = FALSE, fill = "#2b6a99", alpha = 0.12) +
-  geom_vline(data = fb, aes(xintercept = break_year), colour = "#2b6a99", linewidth = 0.7) +
+  geom_rect(data = fb, aes(xmin = lo90, xmax = hi90, ymin = -Inf, ymax = Inf), inherit.aes = FALSE, fill = CFF_INK, alpha = 0.10) +
+  geom_vline(data = fb, aes(xintercept = break_year), colour = CFF_INK, linewidth = 0.7) +
   facet_wrap(~ transect, nrow = 2) +
-  labs(x = NULL, y = "Leaf-on NDMI anomaly", title = "b  Transect leaf-on NDMI anomaly, upstream to coast. Tan: dry water years (< -1 SD). Dashed: Hermine (brown), Idalia (purple).\n    Blue: slope break supported against a straight line (BIC lower by > 2), with its 90% bootstrap interval") +
+  labs(x = NULL, y = "Leaf-on NDMI anomaly", title = "b  Transect leaf-on NDMI anomaly, upstream to coast. Shaded: dry water years (< -1 SD). Dashed: Hermine (orange), Idalia (blue).\n    Dark line: slope break supported against a straight line (BIC lower by > 2), with its 90% bootstrap interval") +
   theme_classic(9) + theme(strip.background = element_blank(), strip.text = element_text(face = "bold"))
 fc <- dt[test == "drought" & driver == "qz"]
 gc <- ggplot(fc, aes(rkm, estimate, colour = index)) + geom_hline(yintercept = 0, linetype = 2) +
   geom_point(aes(shape = p < 0.05), size = 2) + geom_line(alpha = 0.4) +
   scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 1), name = "p < 0.05") + scale_x_reverse() +
-  scale_colour_manual(values = c(ndmi = "#2b6a99", evi = "#4c9a52", tcw = "#b2702d"), name = NULL) +
+  scale_colour_manual(values = CFF_INDEX, name = NULL) +
   labs(x = "River km (coast at right)", y = "Anomaly per SD of discharge", title = "c  Anomaly per SD of water-year discharge\n    (+ = lower in dry years)") + theme_classic(10)
 fs <- st[index == "ndmi"]
 gd <- ggplot(fs, aes(rkm, estimate, colour = driver)) + geom_hline(yintercept = 0, linetype = 2) +
   geom_linerange(aes(ymin = null_q05, ymax = null_q50), alpha = 0.3, linewidth = 2) +
   geom_point(aes(shape = p < 0.05), size = 2) + scale_x_reverse() +
   scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 1), name = "p < 0.05") +
-  scale_colour_manual(values = c(Hermine = "#8c510a", Idalia = "#5e3c99"), name = NULL) +
+  scale_colour_manual(values = c(Hermine = CFF_CAT[["orange"]], Idalia = CFF_CAT[["blue"]]), name = NULL) +
   labs(x = "River km (coast at right)", y = "NDMI after minus before",
        title = "d  NDMI 3 yr after minus 3 yr before (Idalia: 1 yr after)\n    bar: 5th-50th pct of the contrast at other years") + theme_classic(10)
 g <- ga / gb / (gc | gd) + plot_layout(heights = c(1, 2.2, 1.4))

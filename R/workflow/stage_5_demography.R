@@ -136,11 +136,13 @@ dg <- dm |> filter(dead == 0) |>
   mutate(rgr = log(dbh2_g / dbh1) / interval_yr) |> filter(is.finite(rgr))
 ## Student t errors: growth residuals are heavy-tailed (DHARMa; t fits better by ~70-120 AIC units).
 ## glmmTMB 1.1.8's simulate() does not support the t family (it returns the data); see R/dharma_diagnostics.R.
-## Size-dependent scale (GROW_DISP = "size", default; CFF_GROW_DISP=const): the
+## Size-dependent scale (GROW_DISP = "auto" or "size"; CFF_GROW_DISP=const): the
 ## residual spread falls with tree size (DHARMa: misfit within size fifths), so the
 ## t scale is log-linear in log DBH (dispformula ~ log_dbh_c). It is fitted from the
 ## constant-scale fit's estimates; from the default start the hydroperiod model
 ## does not converge. If the size-scale fit fails, the constant-scale fit is kept.
+## A transect term in the scale (~ log_dbh_c + transect) is also fitted and logged (dAIC_transect_vs_size);
+## "auto" (default) keeps it only where it gains > 2 AIC, "transect" always, "size" never.
 grow_disp_log <- list()
 fit_ok <- function(m) !is.null(m) && isTRUE(m$sdr$pdHess) && m$fit$convergence == 0
 fit_grow <- function(f, d, lab) {
@@ -169,11 +171,28 @@ fit_grow <- function(f, d, lab) {
                  error = function(e) NULL)
   ok <- fit_ok(m1)
   cd <- if (ok) summary(m1)$coefficients$disp else NULL
+  ## transect term in the scale (DHARMa: residual variance differs among transects). Tried from the size fit's
+  ## estimates and from the default start; kept with "transect", or with "auto" where it gains > 2 AIC
+  m2 <- NULL
+  if (ok) {
+    st2 <- list(beta = fixef(m1)$cond, theta = getME(m1, "theta"), psi = m1$fit$par[names(m1$fit$par) == "psi"],
+                betad = c(unname(fixef(m1)$disp), rep(0, nlevels(d$transect) - 1)))
+    c2 <- Filter(fit_ok, list(
+      tryCatch(suppressWarnings(glmmTMB(f, dispformula = ~ log_dbh_c + transect, family = t_family(), data = d, start = st2)), error = function(e) NULL),
+      tryCatch(suppressWarnings(glmmTMB(f, dispformula = ~ log_dbh_c + transect, family = t_family(), data = d)), error = function(e) NULL)))
+    if (length(c2)) m2 <- c2[[which.min(sapply(c2, function(m) m$fit$objective))]]
+  }
+  dA2 <- if (!is.null(m2)) AIC(m2) - AIC(m1) else NA
+  use2 <- !is.null(m2) && (GROW_DISP == "transect" || (GROW_DISP == "auto" && dA2 < -2))
+  if (GROW_DISP == "transect" && is.null(m2)) cat("[Stage 5] transect term in the t scale did not converge for", lab, "; size scale kept\n")
+  sc_tr <- if (!is.null(m2)) { b <- summary(m2)$coefficients$disp; b[grepl("^transect", rownames(b)), 1] } else NULL
   grow_disp_log[[lab]] <<- data.frame(model = lab, converged = ok, dAIC_size_vs_const = if (ok) AIC(m1) - AIC(m0) else NA,
     scale_log_dbh = if (ok) cd["log_dbh_c", 1] else NA, scale_log_dbh_se = if (ok) cd["log_dbh_c", 2] else NA,
-    used = if (ok) "size" else "const")
+    dAIC_transect_vs_size = dA2,
+    scale_transect = if (length(sc_tr)) paste(sprintf("%s %+.3f", sub("^transect", "", names(sc_tr)), sc_tr), collapse = "; ") else NA,
+    used = if (use2) "size+transect" else if (ok) "size" else "const")
   if (!ok) cat("[Stage 5] size-dependent t scale did not converge for", lab, "; constant scale kept\n")
-  if (ok) m1 else m0
+  if (use2) m2 else if (ok) m1 else m0
 }
 m_grow <- fit_grow(rgr ~ (shade_c + flood_c + sal_c) * transect + log_dbh_c + crowd_s +
                     (1 | species) + (1 | segment_id), dg, "growth")

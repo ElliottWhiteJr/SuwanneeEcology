@@ -29,6 +29,7 @@
 ## 1,000 uS/cm are left out.
 ## Outputs: data/manatee_springs_daily.csv, manatee_springs_tests.csv, figure cff_outputs/aquifer/fA3_manatee_springs.png.
 suppressPackageStartupMessages({ library(data.table); library(ggplot2); library(patchwork) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 set.seed(20261210)
 nb <- as.integer(Sys.getenv("CFF_N_BOOT", "999"))
 rg <- file.path("data", "raw_gage")
@@ -139,7 +140,7 @@ options(width = 200); print(out, digits = 3)
 
 ## ---- figure ----
 dir.create(file.path("cff_outputs", "aquifer"), showWarnings = FALSE, recursive = TRUE)
-cols <- c(MS1 = "#2b6a99", MS2 = "#7fb3d9", HL1 = "#b2182b", HL2 = "#ef8a62", `Manatee Spring vent` = "#333333")
+cols <- c(MS1 = CFF_CAT[["blue"]], MS2 = CFF_SEQ[[7]], HL1 = CFF_CAT[["orange"]], HL2 = CFF_SEQ_ORANGE[[5]], `Manatee Spring vent` = CFF_INK)
 lg <- rbind(dl[, .(date, series = as.character(well), value = spc_well)], spc[date >= min(dl$date) & date <= max(dl$date), .(date, series = "Manatee Spring vent", value = spring_spc)])
 ga <- ggplot(lg[is.finite(value)], aes(date, value, colour = series)) + geom_vline(xintercept = as.Date(c("2016-09-02", "2017-09-11")), colour = "grey75", linetype = 2) +
   geom_line(linewidth = 0.5) + scale_colour_manual(values = cols, name = NULL) + scale_y_log10() +
@@ -148,7 +149,7 @@ ga <- ggplot(lg[is.finite(value)], aes(date, value, colour = series)) + geom_vli
 gb <- ggplot(dl[transect == "Upper" & is.finite(wl)], aes(wl, spc_well, colour = well)) + geom_point(size = 0.8, alpha = 0.7) + scale_colour_manual(values = cols, name = NULL) +
   geom_hline(yintercept = median(u$spring_spc), linetype = 2) + labs(x = "Well water level (cm, 0 = ground)", y = "SpC (uS/cm)", title = "b  Upper wells vs water level (dashed: spring)") + theme_classic(9)
 gc <- ggplot(melt(hs, id.vars = c("transect", "win"), measure.vars = c("M2_ppt", "S1_ppt")), aes(transect, value, colour = variable)) +
-  geom_point(position = position_jitter(width = 0.1, height = 0), size = 1.5) + scale_y_log10() + scale_colour_manual(values = c(M2_ppt = "#b2182b", S1_ppt = "#2b6a99"), labels = c("M2 (12.42 h)", "S1 (24 h)"), name = NULL) +
+  geom_point(position = position_jitter(width = 0.1, height = 0), size = 1.5) + scale_y_log10() + scale_colour_manual(values = c(M2_ppt = CFF_CAT[["orange"]], S1_ppt = CFF_CAT[["blue"]]), labels = c("M2 (12.42 h)", "S1 (24 h)"), name = NULL) +
   labs(x = NULL, y = "Amplitude of 15-min salinity (ppt, log)", title = "c  Tidal vs daily cycle (two-well mean), 30-day windows") + theme_classic(9) + theme(legend.position = "top")
 ggsave(file.path("cff_outputs", "aquifer", "fA3_manatee_springs.png"), ga / (gb | gc), width = 10, height = 8, dpi = 200)
 cat("wrote cff_outputs/aquifer/fA3_manatee_springs.png\n")

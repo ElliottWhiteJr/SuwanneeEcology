@@ -9,12 +9,13 @@
 ##      seasonal curves (seasonal range and peak)
 ##   d  the same cell's leaf-on annual medians with the 1996-2017 Sen slope and the two periods
 suppressPackageStartupMessages({ library(data.table); library(sf); library(ggplot2); library(patchwork) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 source(file.path("R", "landsat_screen.R"))
 out <- file.path("data", "landsat"); figd <- file.path("cff_outputs", "landsat"); utm <- 32617; cs <- 30
 cells <- fread(file.path(out, "rs_cells.csv")); curves <- fread(file.path(out, "rs_cell_curves.csv"))
 th <- theme_classic(base_size = 9) + theme(plot.title = element_text(face = "bold", size = 9.5), plot.subtitle = element_text(size = 7.5, colour = "grey30"),
   legend.title = element_text(size = 7.5), legend.text = element_text(size = 7))
-col_p <- c(early = "#8A8F98", late = "#2F6DB5")
+col_p <- CFF_PERIOD
 
 ## ---- a: TK belt, trees, cells ----
 ln <- st_transform(st_read(file.path("data", "rs_aoi", "rs_transects.geojson"), quiet = TRUE), utm)
@@ -41,14 +42,14 @@ zc <- ck[abs(cx - pick$cx) <= 45 & abs(cy - pick$cy) <= 45]
 pa <- ggplot() +
   geom_tile(data = zc, aes(cx - x0, cy - y0, fill = tax_share), width = cs, height = cs, colour = "grey35", linewidth = 0.3) +
   geom_tile(data = pick, aes(cx - x0, cy - y0), width = cs, height = cs, fill = NA, colour = "black", linewidth = 1.1) +
-  geom_polygon(data = bxy, aes(x - x0, y - y0), fill = "#E3B505", alpha = 0.55, colour = "#9C7C00", linewidth = 0.2) +
+  geom_polygon(data = bxy, aes(x - x0, y - y0), fill = CFF_CAT[["yellow"]], alpha = 0.55, colour = CFF_INK2, linewidth = 0.2) +
   geom_path(data = data.table(x = xy[, 1], y = xy[, 2]), aes(x - x0, y - y0), linewidth = 0.5, linetype = "22") +
   geom_point(data = lt, aes(x - x0, y - y0, colour = taxodium, size = ba_m2), alpha = 0.9) +
   geom_label(data = zc, aes(cx - x0 + 13, cy - y0 + 12, label = sprintf("%.0f m\u00b2", belt_m2)), size = 2.1, hjust = 1, vjust = 1,
              label.size = 0, fill = alpha("white", 0.75), label.padding = unit(0.08, "lines")) +
   scale_size_area("1996 basal\narea (m\u00b2)", max_size = 4, breaks = c(0.05, 0.2, 0.5)) +
-  scale_fill_gradient("Taxodium share\nof cell basal area", low = "#F4F1EA", high = "#01665E", limits = c(0, 1), na.value = "white") +
-  scale_colour_manual(NULL, values = c("Taxodium distichum" = "#7A3B00", "other species" = "grey20")) +
+  scale_fill_gradient("Taxodium share\nof cell basal area", low = CFF_SEQ[[1]], high = CFF_SEQ[[7]], limits = c(0, 1), na.value = "white") +
+  scale_colour_manual(NULL, values = c("Taxodium distichum" = CFF_CAT[["orange"]], "other species" = "grey20")) +
   coord_equal(xlim = c(0, win), ylim = c(0, win), expand = FALSE) +
   labs(x = "m", y = "m", title = sprintf("a  Survey scaled to 30 m pixels (TK, %.0f-%.0f m)", pick$d_mid - 45, pick$d_mid + 45),
     subtitle = "Yellow: 5 m belt, west of the line (dashed). Dots: 1996 trees, offset to their side.\nLabels: belt area in each Landsat cell (0.5 m point grid). Black outline: the cell in c and d.") +
@@ -69,7 +70,7 @@ pb <- ggplot(dd, aes(diff, fill = mode)) + geom_vline(xintercept = 0, linewidth 
   geom_histogram(binwidth = 0.004, position = "identity", alpha = 0.55, colour = NA) +
   geom_vline(data = md, aes(xintercept = m, colour = mode), linetype = 2, linewidth = 0.6) +
   geom_text(data = md, aes(x = m, y = Inf, label = sprintf("%+.3f", m), colour = mode), vjust = 1.4, hjust = -0.1, size = 2.6, show.legend = FALSE) +
-  scale_fill_manual(NULL, values = c("#01665E", "#B35806")) + scale_colour_manual(NULL, values = c("#01665E", "#B35806"), guide = "none") +
+  scale_fill_manual(NULL, values = unname(CFF_CAT[c("blue", "orange")])) + scale_colour_manual(NULL, values = unname(CFF_CAT[c("blue", "orange")]), guide = "none") +
   coord_cartesian(xlim = c(-0.12, 0.12)) +
   labs(x = "Landsat 8 minus Landsat 7 leaf-on NDMI (same pixel and year, 2013-2016)", y = "pixel-years",
        title = "b  Cross-sensor calibration",
@@ -99,8 +100,8 @@ pd <- ggplot(an, aes(year, ndmi)) +
   annotate("rect", xmin = 1985.5, xmax = 1997.5, ymin = -Inf, ymax = Inf, fill = col_p[["early"]], alpha = 0.15) +
   annotate("rect", xmin = 2007.5, xmax = 2019.5, ymin = -Inf, ymax = Inf, fill = col_p[["late"]], alpha = 0.15) +
   geom_line(colour = "grey50", linewidth = 0.4) + geom_point(size = 1.4) +
-  geom_segment(aes(x = 1996, xend = 2017, y = ic + sl * 1996, yend = ic + sl * 2017), colour = "#B35806", linewidth = 0.9) +
-  annotate("text", x = 2006.5, y = max(an$ndmi), label = sprintf("Sen slope 1996-2017: %+.3f per decade", 10 * sl), size = 2.6, colour = "#B35806", vjust = -0.3) +
+  geom_segment(aes(x = 1996, xend = 2017, y = ic + sl * 1996, yend = ic + sl * 2017), colour = CFF_CAT[["orange"]], linewidth = 0.9) +
+  annotate("text", x = 2006.5, y = max(an$ndmi), label = sprintf("Sen slope 1996-2017: %+.3f per decade", 10 * sl), size = 2.6, colour = CFF_CAT[["orange"]], vjust = -0.3) +
   labs(x = NULL, y = "Leaf-on NDMI (annual median)", title = "d  Trend and central tendency of the same cell",
        subtitle = "Shaded: early and late periods (leaf-on means, quantiles). Line: Sen slope between surveys.\nCell tests: within-transect regressions, null by circular shift along each line.") + th
 g <- (pa | pb) / (pc | pd) + plot_layout(heights = c(1, 1))

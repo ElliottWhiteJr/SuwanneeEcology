@@ -30,6 +30,7 @@
 ## Outputs: data/landsat/scene_tides.csv, data/sentinel2/s2_scene_tides.csv, data/bigbend/bb_scene_tides.csv,
 ## data/landsat/tide_tests.csv, tide_trends.csv; figure cff_outputs/landsat/fL11_tide.png.
 suppressPackageStartupMessages({ library(data.table); library(ggplot2); library(patchwork) })
+source(file.path("R", "palette.R"))   # shared colour-blind-safe palette
 source(file.path("R", "landsat_screen.R"))
 set.seed(20261214)
 win_h <- as.numeric(Sys.getenv("CFF_TIDE_WINDOW_H", "2")); nboot <- as.integer(Sys.getenv("CFF_N_BOOT", "999"))
@@ -237,18 +238,18 @@ fwrite(out, file.path(ld, "tide_tests.csv"))
 
 ## ---- figure ----
 fa <- rbind(lon(ls_sc)[, .(sensor = sub("landsat-", "Landsat ", platform), h_from_high)], lon(s2_sc)[, .(sensor = "Sentinel-2", h_from_high)])
-ga <- ggplot(fa, aes(h_from_high)) + annotate("rect", xmin = -win_h, xmax = win_h, ymin = -Inf, ymax = Inf, fill = "#d1e5f0", alpha = 0.7) +
+ga <- ggplot(fa, aes(h_from_high)) + annotate("rect", xmin = -win_h, xmax = win_h, ymin = -Inf, ymax = Inf, fill = CFF_SEQ[[1]], alpha = 0.7) +
   geom_histogram(binwidth = 0.5, boundary = 0, fill = "grey45") + facet_wrap(~ sensor, nrow = 1, scales = "free_y") +
   labs(x = "Hours from high water at overpass (Cedar Key, shifted to Gopher River)", y = "Leaf-on scenes", title = "a  Tide phase at overpass (shaded: near high)") + theme_classic(9)
 sb <- rbindlist(lapply(names(sa), function(sn) sa[[sn]][, sensor := sn]))[transect %in% c(tidal, control)]
 sb[, grp := fifelse(transect %in% control, "Riverine control (CF, LL, FK)", "Tidal (rkm < 30)")]
 gb <- ggplot(sb, aes(tide_m, a_ndmi)) + geom_hline(yintercept = 0, colour = "grey60") + geom_point(aes(colour = near_high), size = 0.5, alpha = 0.5) +
   geom_smooth(method = "lm", formula = y ~ x, colour = "black", linewidth = 0.6) + facet_grid(sensor ~ grp) +
-  scale_colour_manual(values = c(`FALSE` = "grey55", `TRUE` = "#2166ac"), name = "Near high") + coord_cartesian(ylim = c(-0.15, 0.15)) +
+  scale_colour_manual(values = c(`FALSE` = "grey55", `TRUE` = CFF_CAT[["blue"]]), name = "Near high") + coord_cartesian(ylim = c(-0.15, 0.15)) +
   labs(x = "Tide at overpass (m above MSL)", y = "Scene NDMI minus the pixel's annual median", title = "b  Scene anomaly vs tide") + theme_classic(9)
 gc <- ggplot(dcast(trends[sensor == "landsat"], transect + rkm + period ~ scenes, value.var = "ndmi"), aes(rkm)) +
   geom_hline(yintercept = 0, colour = "grey60") + geom_segment(aes(xend = rkm, y = all, yend = `without near-high`), colour = "grey50") +
-  geom_point(aes(y = all), colour = "grey30", size = 1.6) + geom_point(aes(y = `without near-high`), colour = "#2166ac", size = 1.6) + facet_wrap(~ period, nrow = 1) +
+  geom_point(aes(y = all), colour = "grey30", size = 1.6) + geom_point(aes(y = `without near-high`), colour = CFF_CAT[["blue"]], size = 1.6) + facet_wrap(~ period, nrow = 1) +
   labs(x = "River km", y = "Landsat NDMI trend (per decade)", title = "c  Trends with all scenes (grey) and without near-high scenes (blue)") + theme_classic(9)
 ggsave(file.path(fd, "fL11_tide.png"), ga / gb / gc + plot_layout(heights = c(1, 1.6, 1)), width = 11, height = 11, dpi = 200)
 cat("wrote", file.path(fd, "fL11_tide.png"), "\n")
