@@ -152,7 +152,15 @@ fit_grow <- function(f, d, lab) {
   c0 <- list(tf(NULL), tf(list(psi = 1)),
              tf(list(beta = fixef(mg)$cond, theta = getME(mg, "theta"), betad = unname(fixef(mg)$disp), psi = 1)))
   c0 <- Filter(fit_ok, c0)
-  if (!length(c0)) stop("Stage 5: no converged Student t growth fit for ", lab)
+  ## no converged t fit: with Gaussian residuals (e.g. the simulated data) the t df runs to infinity and
+  ## the Hessian is not positive definite, so the Gaussian fit is the right one; it is logged, not silent
+  if (!length(c0)) {
+    if (!fit_ok(mg)) stop("Stage 5: neither a Student t nor a Gaussian growth fit converged for ", lab)
+    cat("[Stage 5] no Student t growth fit converged for", lab, "(df at the Gaussian limit?); Gaussian errors kept\n")
+    grow_disp_log[[lab]] <<- data.frame(model = lab, converged = FALSE, dAIC_size_vs_const = NA,
+                                        scale_log_dbh = NA, scale_log_dbh_se = NA, used = "gaussian")
+    return(mg)
+  }
   m0 <- c0[[which.min(sapply(c0, function(m) m$fit$objective))]]
   if (GROW_DISP == "const") return(m0)
   st <- list(beta = fixef(m0)$cond, theta = getME(m0, "theta"),
